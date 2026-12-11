@@ -1,0 +1,11 @@
+{
+  "name": "api-ok",
+  "id": "com.example.apiok",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "api-ok-native": {
+      "path": "ext/api-ok-native"
+    }
+  }
+}
