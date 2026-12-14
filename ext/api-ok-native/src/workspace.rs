@@ -219,6 +219,55 @@ pub(crate) fn clone_request_entry(src: &Path, new_name: &str) -> Result<Workspac
     })
 }
 
+pub(crate) fn move_fs_entry(src: &Path, target_dir: &Path) -> Result<WorkspaceNode, String> {
+    let meta = std::fs::metadata(src).map_err(|err| err.to_string())?;
+    let is_dir = meta.is_dir();
+
+    let target_meta = std::fs::metadata(target_dir).map_err(|err| err.to_string())?;
+    if !target_meta.is_dir() {
+        return Err("Target must be a directory".to_string());
+    }
+
+    let file_name = src
+        .file_name()
+        .ok_or_else(|| "Cannot determine source name".to_string())?;
+    let dest = target_dir.join(file_name);
+
+    let same_location = match (std::fs::canonicalize(src), std::fs::canonicalize(target_dir)) {
+        (Ok(canon_src), Ok(canon_target)) => {
+            if is_dir && canon_target.starts_with(&canon_src) {
+                return Err("Cannot move a directory into itself".to_string());
+            }
+            canon_src.parent().map(|p| p == canon_target).unwrap_or(false)
+        }
+        _ => dest == src,
+    };
+
+    if !same_location {
+        if dest.exists() {
+            return Err("Target already exists".to_string());
+        }
+        std::fs::rename(src, &dest).map_err(|err| err.to_string())?;
+    }
+
+    let final_path = if same_location { src } else { &dest };
+    let label = if is_dir {
+        file_name.to_string_lossy().into_owned()
+    } else {
+        final_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| file_name.to_string_lossy().into_owned())
+    };
+
+    Ok(WorkspaceNode {
+        id: final_path.to_string_lossy().into_owned(),
+        label,
+        children: None,
+        expandable: if is_dir { Some(true) } else { None },
+    })
+}
+
 pub(crate) fn delete_fs_entry(target: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(target).map_err(|err| err.to_string())?;
     if meta.is_dir() {
@@ -294,6 +343,47 @@ mod tests {
         assert!(!Path::new(&renamed_req.id).exists());
         delete_fs_entry(Path::new(&dir_node.id)).expect("delete dir");
         assert!(!Path::new(&dir_node.id).exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn move_file_and_dir() {
+        let base = std::env::temp_dir().join(format!("api-ok-move-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        let dir_a = create_dir_entry(&base, "folder-a").expect("create folder-a");
+        let dir_b = create_dir_entry(&base, "folder-b").expect("create folder-b");
+        let req = create_request_entry(Path::new(&dir_a.id), "ping").expect("create ping");
+
+        // Move request from folder-a to folder-b
+        let moved = move_fs_entry(Path::new(&req.id), Path::new(&dir_b.id)).expect("move to b");
+        assert_eq!(moved.label, "ping");
+        assert!(moved.id.ends_with("ping.http"));
+        assert!(!Path::new(&req.id).exists());
+        assert!(Path::new(&moved.id).is_file());
+
+        // Move request to workspace root
+        let moved_root = move_fs_entry(Path::new(&moved.id), &base).expect("move to root");
+        assert_eq!(moved_root.label, "ping");
+        assert!(Path::new(&moved_root.id).is_file());
+
+        // Reject duplicate target name
+        let dup = create_request_entry(Path::new(&dir_a.id), "ping").expect("create dup");
+        assert!(move_fs_entry(Path::new(&dup.id), &base).is_err());
+
+        // Reject moving directory into itself or its child
+        let sub = create_dir_entry(Path::new(&dir_a.id), "sub").expect("create sub");
+        assert!(move_fs_entry(Path::new(&dir_a.id), Path::new(&dir_a.id)).is_err());
+        assert!(move_fs_entry(Path::new(&dir_a.id), Path::new(&sub.id)).is_err());
+
+        // Move directory into another directory
+        let moved_dir =
+            move_fs_entry(Path::new(&dir_a.id), Path::new(&dir_b.id)).expect("move dir");
+        assert_eq!(moved_dir.label, "folder-a");
+        assert_eq!(moved_dir.expandable, Some(true));
+        assert!(Path::new(&moved_dir.id).is_dir());
 
         let _ = std::fs::remove_dir_all(&base);
     }

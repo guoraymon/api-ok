@@ -182,6 +182,16 @@ impl Server {
             .map_err(|err| err.to_string())?
     }
 
+    /// Moves a file or directory at `src_path` into `target_dir` and returns its updated `WorkspaceNode`.
+    pub async fn move_entry(
+        src_path: String,
+        target_dir: String,
+    ) -> Result<WorkspaceNode, String> {
+        blocking(move || workspace::move_fs_entry(Path::new(&src_path), Path::new(&target_dir)))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
     /// Deletes a file or directory (recursively) at `path`.
     pub async fn delete_entry(path: String) -> Result<(), String> {
         blocking(move || workspace::delete_fs_entry(Path::new(&path)))
