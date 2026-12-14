@@ -14,5 +14,5 @@
 - **Workspace tree rules**: Ignore `.git` directories, keep only `.http` and `.rest` files, keep full paths in `id`, and hide file extensions (`file_stem`) in `label`.
 
 ## Workflow & Commits
-- Implement multi-part features **step by step**: before implementing each step, present the plan for that step and wait for user confirmation; after implementing, pause for user review before committing.
+- Implement multi-part features **step by step**, strictly following this loop for every step: **present plan for the current step → wait for user confirmation → implement → wait for user review → commit → then present the next step's plan**. Do not propose or start the next step until the current step is reviewed and committed.
 - After every `git commit`, report the commit hash and commit message.

@@ -5,6 +5,7 @@ import {
   type HttpHeader,
   type HttpResponse,
   type WorkspaceConfig,
+  type WorkspaceEnvironment,
   type WorkspaceNode,
 } from "api-ok-native";
 import { Button } from "./components/ui/Button";
@@ -12,6 +13,7 @@ import { ContextMenu, MenuItem } from "./components/ui/ContextMenu";
 import { Dialog } from "./components/ui/Dialog";
 import { Input } from "./components/ui/Input";
 import { Select } from "./components/ui/Select";
+import { EnvManagerDialog } from "./components/features/EnvManagerDialog";
 import { RequestBar, RequestPanel } from "./components/features/RequestPanel";
 import { ResponsePanel } from "./components/features/ResponsePanel";
 import { WorkspaceTree } from "./components/features/WorkspaceTree";
@@ -66,6 +68,8 @@ function replacePathPrefix(path: string, oldPrefix: string, newPrefix: string): 
   }
   return path;
 }
+
+const MANAGE_ENV_VALUE = "__manage_environments__";
 
 type WorkspaceDialog =
   | { kind: "create"; mode: "request" | "folder"; parentDir: string }
@@ -123,6 +127,7 @@ function App() {
   const dialogInput = signal("");
   const dialogError = signal<string | null>(null);
   const dialogSubmitting = signal(false);
+  const envManagerOpen = signal(false);
 
   const loadWorkspace = async (path: string) => {
     workspacePath.set(path);
@@ -135,6 +140,7 @@ function App() {
     dialog.set(null);
     dialogInput.set("");
     dialogError.set(null);
+    envManagerOpen.set(false);
     loadedDirs.clear();
     try {
       const [nodes, config] = await Promise.all([
@@ -161,6 +167,26 @@ function App() {
       await Server.setActiveEnvironment(path, envName);
     } catch {
       // Keep UI selection even if persisting fails.
+    }
+  };
+
+  const onSaveEnvironments = async (
+    environments: WorkspaceEnvironment[],
+    nextActive: string | null
+  ) => {
+    const path = workspacePath();
+    if (!path) return;
+    const saved = await Server.saveWorkspaceEnvironments(
+      path,
+      environments,
+      nextActive ?? undefined
+    );
+    workspaceConfig.set(saved);
+    if (saved.environments.length === 0) {
+      activeEnv.set(null);
+    } else {
+      const matched = saved.environments.find((e) => e.name === saved.active);
+      activeEnv.set(matched ? matched.name : saved.environments[0].name);
     }
   };
 
@@ -429,19 +455,32 @@ function App() {
           </Button>
         </View>
 
-        {(workspaceConfig()?.environments.length ?? 0) > 0 ? (
+        {workspacePath() ? (
           <View class="px-2 py-1.5 border-b border-divider">
             <Select
-              items={(workspaceConfig()?.environments ?? []).map((env) => ({
-                value: env.name,
-                title: env.name,
-              }))}
+              items={[
+                ...(workspaceConfig()?.environments ?? []).map((env) => ({
+                  value: env.name,
+                  title: env.name,
+                })),
+                {
+                  value: MANAGE_ENV_VALUE,
+                  title: "Manage Environments...",
+                },
+              ]}
               value={activeEnv() ?? undefined}
-              placeholder="Select environment"
+              placeholder={
+                (workspaceConfig()?.environments.length ?? 0) > 0
+                  ? "Select environment"
+                  : "No environment"
+              }
               onChange={({ value }) => {
-                if (value) {
-                  void onSelectEnv(value);
+                if (!value) return;
+                if (value === MANAGE_ENV_VALUE) {
+                  envManagerOpen.set(true);
+                  return;
                 }
+                void onSelectEnv(value);
               }}
               accessibilityLabel="Active environment"
               triggerClass="w-full"
@@ -593,6 +632,14 @@ function App() {
           </View>
         ) : null}
       </Dialog>
+
+      <EnvManagerDialog
+        open={envManagerOpen()}
+        environments={workspaceConfig()?.environments ?? []}
+        activeEnv={activeEnv()}
+        onClose={() => envManagerOpen.set(false)}
+        onSave={onSaveEnvironments}
+      />
     </View>
   );
 }
