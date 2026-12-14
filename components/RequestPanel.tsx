@@ -1,8 +1,10 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Editor, Select } from "nsh/base";
+import { Editor } from "nsh/base";
 import type { HttpHeader } from "api-ok-native";
 import { Button } from "./Button";
 import { Input } from "./Input";
+import { Select } from "./Select";
+import { Tab, Tabs } from "./Tabs";
 
 const HTTP_METHOD_ITEMS = [
   { value: "GET", title: "GET" },
@@ -31,15 +33,7 @@ export function RequestBar(props: RequestBarProps) {
           if (value) props.onMethodChange(value);
         }}
         accessibilityLabel="HTTP Method"
-        popupClass="bg-panel border border-border rounded-(--radius-control) shadow-md"
-        listClass="p-1 gap-0.5"
-        itemClass="h-7 px-2.5 flex-row items-center rounded-(--radius-item) text-xs font-semibold text-foreground focus:bg-hover selected:bg-selected selected:text-primary-text"
-        trigger={
-          <View class="w-24 h-8 px-2.5 flex-row items-center justify-between bg-control border border-border rounded-(--radius-control) hover:bg-hover">
-            <Text class="text-xs font-semibold text-primary-text">{props.method}</Text>
-            <Text class="text-xs text-muted-foreground">▾</Text>
-          </View>
-        }
+        triggerClass="w-24"
       />
 
       <Input
@@ -82,24 +76,27 @@ export function RequestPanel(props: RequestPanelProps) {
 
   return (
     <View class="flex-1 bg-panel">
-      <View class="flex-row items-center gap-1 px-2 py-1.5 border-b border-divider">
-        <Button
-          variant={activeTab() === "body" ? "default" : "ghost"}
-          class="h-7 px-2.5"
+      <Tabs
+        accessibilityLabel="Request sections"
+        class="px-2 border-b border-divider"
+      >
+        <Tab
+          selected={activeTab() === "body"}
           onPress={() => activeTab.set("body")}
         >
-          <Text class="text-xs">Body</Text>
-        </Button>
-        <Button
-          variant={activeTab() === "headers" ? "default" : "ghost"}
-          class="h-7 px-2.5"
+          <Text class="text-xs font-medium text-muted-foreground group-selected:text-foreground">
+            Body
+          </Text>
+        </Tab>
+        <Tab
+          selected={activeTab() === "headers"}
           onPress={() => activeTab.set("headers")}
         >
-          <Text class="text-xs">
+          <Text class="text-xs font-medium text-muted-foreground group-selected:text-foreground">
             {props.headers.length > 0 ? `Headers (${props.headers.length})` : "Headers"}
           </Text>
-        </Button>
-      </View>
+        </Tab>
+      </Tabs>
 
       {activeTab() === "body" ? (
         <Editor

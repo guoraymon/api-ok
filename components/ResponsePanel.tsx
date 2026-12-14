@@ -1,7 +1,7 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Editor } from "nsh/base";
 import type { HttpResponse } from "api-ok-native";
-import { Button } from "./Button";
+import { Tab, Tabs } from "./Tabs";
 
 export interface ResponsePanelProps {
   response: HttpResponse | null;
@@ -24,27 +24,27 @@ export function ResponsePanel(props: ResponsePanelProps) {
 
   return (
     <View class="flex-1 bg-panel">
-      <View class="flex-row items-center justify-between px-2 py-1.5 border-b border-divider">
-        <View class="flex-row items-center gap-1">
-          <Button
-            variant={activeTab() === "body" ? "default" : "ghost"}
-            class="h-7 px-2.5"
+      <View class="flex-row items-center justify-between px-2 border-b border-divider">
+        <Tabs accessibilityLabel="Response sections">
+          <Tab
+            selected={activeTab() === "body"}
             onPress={() => activeTab.set("body")}
           >
-            <Text class="text-xs">Body</Text>
-          </Button>
-          <Button
-            variant={activeTab() === "headers" ? "default" : "ghost"}
-            class="h-7 px-2.5"
+            <Text class="text-xs font-medium text-muted-foreground group-selected:text-foreground">
+              Body
+            </Text>
+          </Tab>
+          <Tab
+            selected={activeTab() === "headers"}
             onPress={() => activeTab.set("headers")}
           >
-            <Text class="text-xs">
+            <Text class="text-xs font-medium text-muted-foreground group-selected:text-foreground">
               {props.response && props.response.headers.length > 0
                 ? `Headers (${props.response.headers.length})`
                 : "Headers"}
             </Text>
-          </Button>
-        </View>
+          </Tab>
+        </Tabs>
 
         {props.response ? (
           <View class="flex-row items-center gap-3 pr-1">
