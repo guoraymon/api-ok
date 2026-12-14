@@ -78,6 +78,10 @@ type WorkspaceDialog =
   | { kind: "rename"; id: string; label: string; isFolder: boolean }
   | { kind: "delete"; id: string; label: string; isFolder: boolean };
 
+type PendingUnsavedAction =
+  | { kind: "select-node"; id: string }
+  | { kind: "open-workspace" };
+
 function interpolateVars(text: string, vars: Record<string, string>): string {
   return text.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (match, key: string) =>
     Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
@@ -143,6 +147,7 @@ function App() {
   const sending = signal(false);
   const response = signal<HttpResponse | null>(null);
   const requestError = signal<string | null>(null);
+  const pendingUnsavedAction = signal<PendingUnsavedAction | null>(null);
 
   const dialog = signal<WorkspaceDialog | null>(null);
   const dialogInput = signal("");
@@ -226,11 +231,19 @@ function App() {
     return vars;
   };
 
-  const onOpenWorkspace = async () => {
+  const openWorkspaceDirect = async () => {
     const path = await Server.pickWorkspace();
     if (!path) return;
     await Storage.setItem("workspace-path", path);
     await loadWorkspace(path);
+  };
+
+  const onOpenWorkspace = async () => {
+    if (dirty()) {
+      pendingUnsavedAction.set({ kind: "open-workspace" });
+      return;
+    }
+    await openWorkspaceDirect();
   };
 
   const onExpandDir = async (id: string) => {
@@ -459,7 +472,7 @@ function App() {
     }
   };
 
-  const onSelectNode = async (id: string) => {
+  const selectNodeDirect = async (id: string) => {
     selected.set(id);
     const node = findNode(treeItems(), id);
     if (!node || node.expandable || node.children) return;
@@ -476,6 +489,23 @@ function App() {
     } catch (err) {
       requestError.set(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const onSelectNode = async (id: string) => {
+    const node = findNode(treeItems(), id);
+    if (!node || node.expandable || node.children) {
+      selected.set(id);
+      return;
+    }
+    if (id === activeRequestPath()) {
+      selected.set(id);
+      return;
+    }
+    if (dirty()) {
+      pendingUnsavedAction.set({ kind: "select-node", id });
+      return;
+    }
+    await selectNodeDirect(id);
   };
 
   Storage.getItem("workspace-path").then((value) => {
@@ -508,6 +538,25 @@ function App() {
     } finally {
       saving.set(false);
     }
+  };
+
+  const runPendingUnsavedAction = async (action: PendingUnsavedAction) => {
+    if (action.kind === "select-node") {
+      await selectNodeDirect(action.id);
+    } else {
+      await openWorkspaceDirect();
+    }
+  };
+
+  const onCancelUnsaved = () => {
+    pendingUnsavedAction.set(null);
+  };
+
+  const onDiscardUnsaved = async () => {
+    const action = pendingUnsavedAction();
+    if (!action) return;
+    pendingUnsavedAction.set(null);
+    await runPendingUnsavedAction(action);
   };
 
   const onSend = async () => {
@@ -743,6 +792,31 @@ function App() {
         onClose={() => moveTarget.set(null)}
         onConfirm={onConfirmMove}
       />
+
+      <Dialog
+        open={pendingUnsavedAction() !== null}
+        onClose={onCancelUnsaved}
+      >
+        <View class="gap-3">
+          <Text class="text-sm font-semibold text-foreground">
+            Unsaved Changes
+          </Text>
+          <Text class="text-xs text-muted-foreground">
+            You have unsaved changes in the current request. Discard them and continue?
+          </Text>
+          <View class="flex-row items-center justify-end gap-2 pt-1">
+            <Button variant="ghost" onPress={onCancelUnsaved}>
+              <Text>Cancel</Text>
+            </Button>
+            <Button
+              variant="destructive"
+              onPress={() => { void onDiscardUnsaved(); }}
+            >
+              <Text>Discard</Text>
+            </Button>
+          </View>
+        </View>
+      </Dialog>
     </View>
   );
 }
