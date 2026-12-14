@@ -28,7 +28,7 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
       onExpand={({ id }) => props.onExpand(id)}
       onSelectedChange={({ selected }) => props.onSelectedChange(selected)}
       onAction={({ id }) => props.onAction?.(id)}
-      itemClass="group flex-row items-center h-7 rounded-(--radius-item) text-foreground hover:bg-hover selected:bg-selected focus-visible:outline-1 focus-visible:outline-primary"
+      itemClass="group justify-center h-7 rounded-(--radius-item) text-foreground hover:bg-hover selected:bg-selected focus-visible:outline-1 focus-visible:outline-primary"
       accessibilityLabel="Workspace files"
       empty={
         <View class="flex-1 items-center justify-center p-4">
@@ -37,10 +37,10 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
       }
       renderItem={(entry: TreeEntry) => (
         <ContextMenu
-          class="flex-1"
+          class="w-full flex-1 h-full"
           trigger={
             <View
-              class="flex-1 flex-row items-center gap-1.5 pr-2 h-7"
+              class="w-full flex-1 h-full flex-row items-center gap-1.5 pr-2"
               style={{ paddingLeft: 8 + entry.depth * 14 }}
             >
               <View class="w-3.5 items-center justify-center">

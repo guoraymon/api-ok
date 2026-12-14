@@ -8,6 +8,7 @@ import {
   type WorkspaceNode,
 } from "api-ok-native";
 import { Button } from "./components/ui/Button";
+import { ContextMenu, MenuItem } from "./components/ui/ContextMenu";
 import { Dialog } from "./components/ui/Dialog";
 import { Input } from "./components/ui/Input";
 import { Select } from "./components/ui/Select";
@@ -207,21 +208,8 @@ function App() {
     }
   };
 
-  const resolveCreateParent = (): string | null => {
-    const root = workspacePath();
-    if (!root) return null;
-    const sel = selected();
-    if (!sel) return root;
-    const node = findNode(treeItems(), sel);
-    if (!node) return root;
-    if (node.expandable || node.children) return node.id;
-    return getParentDir(node.id, root);
-  };
-
-  const openCreateDialog = (mode: "request" | "folder", parentDir?: string) => {
-    const parent = parentDir ?? resolveCreateParent();
-    if (!parent) return;
-    dialog.set({ kind: "create", mode, parentDir: parent });
+  const openCreateDialog = (mode: "request" | "folder", parentDir: string) => {
+    dialog.set({ kind: "create", mode, parentDir });
     dialogInput.set("");
     dialogError.set(null);
   };
@@ -447,37 +435,43 @@ function App() {
           </View>
         ) : null}
 
-        {workspacePath() ? (
-          <View class="flex-row items-center gap-1 px-2 py-1.5 border-b border-divider">
-            <Button
-              variant="outline"
-              class="flex-1 h-7 px-2"
-              onPress={() => openCreateDialog("request")}
-            >
-              <Text class="text-xs">+ Request</Text>
-            </Button>
-            <Button
-              variant="outline"
-              class="flex-1 h-7 px-2"
-              onPress={() => openCreateDialog("folder")}
-            >
-              <Text class="text-xs">+ Folder</Text>
-            </Button>
-          </View>
-        ) : null}
-
-        <WorkspaceTree
-          items={treeItems()}
-          expanded={expanded()}
-          selected={selected()}
-          onExpandedChange={(ids) => expanded.set(ids)}
-          onExpand={(id) => { void onExpandDir(id); }}
-          onSelectedChange={(id) => { void onSelectNode(id); }}
-          onNewRequest={(dir) => openCreateDialog("request", dir)}
-          onNewFolder={(dir) => openCreateDialog("folder", dir)}
-          onRename={openRenameDialog}
-          onDelete={openDeleteDialog}
-        />
+        <ContextMenu
+          class="flex-1"
+          disabled={!workspacePath()}
+          trigger={
+            <View class="flex-1">
+              <WorkspaceTree
+                items={treeItems()}
+                expanded={expanded()}
+                selected={selected()}
+                onExpandedChange={(ids) => expanded.set(ids)}
+                onExpand={(id) => { void onExpandDir(id); }}
+                onSelectedChange={(id) => { void onSelectNode(id); }}
+                onNewRequest={(dir) => openCreateDialog("request", dir)}
+                onNewFolder={(dir) => openCreateDialog("folder", dir)}
+                onRename={openRenameDialog}
+                onDelete={openDeleteDialog}
+              />
+            </View>
+          }
+        >
+          <MenuItem
+            onSelect={() => {
+              const root = workspacePath();
+              if (root) openCreateDialog("request", root);
+            }}
+          >
+            <Text class="text-sm">New Request</Text>
+          </MenuItem>
+          <MenuItem
+            onSelect={() => {
+              const root = workspacePath();
+              if (root) openCreateDialog("folder", root);
+            }}
+          >
+            <Text class="text-sm">New Folder</Text>
+          </MenuItem>
+        </ContextMenu>
       </View>
 
       <View class="flex-1">
