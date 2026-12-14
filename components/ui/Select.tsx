@@ -8,15 +8,6 @@ const defaultItemClass =
   "h-7 px-2.5 flex-row items-center rounded-(--radius-item) text-xs font-medium text-foreground focus:bg-hover selected:bg-selected selected:text-primary-text";
 
 export function Select(props: SelectProps & { triggerClass?: string }) {
-  const {
-    popupClass = defaultPopupClass,
-    listClass = defaultListClass,
-    itemClass = defaultItemClass,
-    triggerClass = "",
-    trigger,
-    ...rest
-  } = props;
-
   const selectedTitle = () => {
     const items = props.items ?? [];
     const found = items.find((item) => item.value === props.value);
@@ -25,14 +16,14 @@ export function Select(props: SelectProps & { triggerClass?: string }) {
 
   return (
     <BaseSelect
-      {...rest}
-      popupClass={popupClass}
-      listClass={listClass}
-      itemClass={itemClass}
+      {...props}
+      popupClass={props.popupClass ?? defaultPopupClass}
+      listClass={props.listClass ?? defaultListClass}
+      itemClass={props.itemClass ?? defaultItemClass}
       trigger={
-        trigger ?? (
+        props.trigger ?? (
           <View
-            class={`h-8 px-2.5 flex-row items-center justify-between gap-2 bg-control border border-border rounded-(--radius-control) hover:bg-hover ${triggerClass}`}
+            class={`h-8 px-2.5 flex-row items-center justify-between gap-2 bg-control border border-border rounded-(--radius-control) hover:bg-hover ${props.triggerClass ?? ""}`}
           >
             <Text class="text-xs font-semibold text-foreground">{selectedTitle()}</Text>
             <Text class="text-xs text-muted-foreground">▾</Text>

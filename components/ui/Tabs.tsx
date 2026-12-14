@@ -11,25 +11,21 @@ const tabBaseClass =
   "group h-9 px-2.5 flex-row items-center justify-center rounded-(--radius-item) hover:bg-hover";
 
 export function Tabs(props: TabsProps) {
-  const {
-    orientation = "horizontal",
-    class: className = "",
-    indicatorClass = tabsDefaultIndicatorClass,
-    ...rest
-  } = props;
-
   return (
     <BaseTabs
-      {...rest}
-      orientation={orientation}
-      class={`${tabsBaseClass} ${className}`}
-      indicatorClass={indicatorClass}
+      {...props}
+      orientation={props.orientation ?? "horizontal"}
+      class={`${tabsBaseClass} ${props.class ?? ""}`}
+      indicatorClass={props.indicatorClass ?? tabsDefaultIndicatorClass}
     />
   );
 }
 
 export function Tab(props: TabProps) {
-  const { class: className = "", ...rest } = props;
-
-  return <BaseTab {...rest} class={`${tabBaseClass} ${className}`} />;
+  return (
+    <BaseTab
+      {...props}
+      class={`${tabBaseClass} ${props.class ?? ""}`}
+    />
+  );
 }
