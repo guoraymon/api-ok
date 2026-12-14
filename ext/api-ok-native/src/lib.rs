@@ -4,6 +4,7 @@
 
 mod config;
 mod http_file;
+mod json_lint;
 mod workspace;
 
 use std::{path::Path, time::Instant};
@@ -97,6 +98,17 @@ pub struct WorkspaceConfig {
     pub active: Option<String>,
     /// Available environments.
     pub environments: Vec<WorkspaceEnvironment>,
+}
+
+/// A JSON syntax error reported by `Server.validateJson`.
+#[derive(JsObject)]
+pub struct JsonError {
+    /// 1-based line number where the error occurred.
+    pub line: u32,
+    /// 1-based column number where the error occurred.
+    pub column: u32,
+    /// Human-readable syntax error description.
+    pub message: String,
 }
 
 /// Native workspace operations exported to TSX.
@@ -265,5 +277,11 @@ impl Server {
                 .collect(),
             body: res.text(),
         })
+    }
+
+    /// Validates JSON text (treating `{{var}}` placeholders as valid tokens) and returns
+    /// the first syntax error with 1-based line and column, or `null` if valid.
+    pub fn validate_json(content: String) -> Option<JsonError> {
+        json_lint::validate_json(&content)
     }
 }
