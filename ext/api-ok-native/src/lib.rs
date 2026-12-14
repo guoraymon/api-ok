@@ -52,18 +52,43 @@ impl Server {
     }
 }
 
+const IGNORED_DIRS: &[&str] = &[".git"];
+const ALLOWED_EXTENSIONS: &[&str] = &["http", "rest"];
+
+fn is_allowed_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ALLOWED_EXTENSIONS.iter().any(|a| ext.eq_ignore_ascii_case(a)))
+        .unwrap_or(false)
+}
+
 fn read_dir_nodes(dir: &Path) -> Result<Vec<WorkspaceNode>, String> {
     let entries = std::fs::read_dir(dir).map_err(|err| err.to_string())?;
     let mut nodes = Vec::new();
 
     for entry in entries.flatten() {
-
         let path = entry.path();
         let label = entry.file_name().to_string_lossy().into_owned();
         let is_dir = entry
             .file_type()
             .map(|ft| ft.is_dir() || (ft.is_symlink() && path.is_dir()))
             .unwrap_or(false);
+
+        if is_dir {
+            if IGNORED_DIRS.contains(&label.as_str()) {
+                continue;
+            }
+        } else if !is_allowed_file(&path) {
+            continue;
+        }
+
+        let label = if is_dir {
+            label
+        } else {
+            path.file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or(label)
+        };
 
         nodes.push(WorkspaceNode {
             id: path.to_string_lossy().into_owned(),
