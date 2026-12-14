@@ -1,5 +1,6 @@
-import { Scroll, signal, Text, View } from "nsh";
-import type { HttpHeader } from "api-ok-native";
+import { computed, Scroll, signal, Text, View } from "nsh";
+import type { EditorDiagnostic } from "nsh/base";
+import { Server, type HttpHeader, type JsonError } from "api-ok-native";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { Tab, Tabs } from "../ui/Tabs";
@@ -75,6 +76,24 @@ export interface RequestPanelProps {
 
 export function RequestPanel(props: RequestPanelProps) {
   const activeTab = signal<"body" | "headers">("body");
+  const jsonError = computed<JsonError | null>(() => Server.validateJson(props.body));
+  const bodyDiagnostics = computed<EditorDiagnostic[]>(() => {
+    const err = jsonError();
+    if (!err) return [];
+    const line = Math.max(0, err.line - 1);
+    const col = Math.max(0, err.column - 1);
+    return [
+      {
+        range: {
+          start: { line, column: col },
+          end: { line, column: col + 1 },
+        },
+        severity: "error",
+        message: err.message,
+        source: "json",
+      },
+    ];
+  });
 
   const updateHeader = (index: number, patch: Partial<HttpHeader>) => {
     props.onHeadersChange(
@@ -115,13 +134,23 @@ export function RequestPanel(props: RequestPanelProps) {
       </Tabs>
 
       {activeTab() === "body" ? (
-        <VarEditor
-          language="json"
-          value={props.body}
-          vars={props.envVars}
-          onChange={(value) => props.onBodyChange(value)}
-          accessibilityLabel="Request Body"
-        />
+        <View class="flex-1">
+          <VarEditor
+            language="json"
+            value={props.body}
+            vars={props.envVars}
+            diagnostics={bodyDiagnostics()}
+            onChange={(value) => props.onBodyChange(value)}
+            accessibilityLabel="Request Body"
+          />
+          {jsonError() ? (
+            <View class="px-2.5 py-1 border-t border-divider bg-destructive/10">
+              <Text class="text-xs text-destructive line-clamp-1">
+                {`Line ${jsonError()!.line}, Col ${jsonError()!.column}: ${jsonError()!.message}`}
+              </Text>
+            </View>
+          ) : null}
+        </View>
       ) : (
         <Scroll class="flex-1 p-2">
           <View class="gap-1.5">
