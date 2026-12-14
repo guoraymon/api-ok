@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "api-ok-native",
+      "version": "0.1.0",
+      "path": "ext/api-ok-native",
+      "module": "api-ok-native"
+    }
+  ]
+}

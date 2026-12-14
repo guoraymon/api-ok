@@ -2,88 +2,29 @@
 //! `App.tsx` imports from `api-ok-native`. Their TypeScript declarations are
 //! generated from these types into `.nsh/types/api-ok-native.d.ts`.
 
-use nsh_base::theme;
-use nsh_core::prelude::*;
+use nsh_core::{file_dialog::OpenDialog, prelude::*};
 
 /// What the nshm exports to TSX, imported from `api-ok-native`.
 #[native_module("api-ok-native")]
 fn native(registry: &mut Registry) {
-    registry
-        .register::<Badge>()
-        .module::<Format>()
-        .class::<Counter>();
+    registry.module::<Server>();
 }
 
-// A component: `<Badge label="…" onPress={…} />`. The function's doc comment
-// is the component's in TS, the fields' its props'.
-/// The props of [`Badge`].
-#[derive(Debug, Clone, PartialEq, Props)]
-pub struct BadgeProps {
-    /// The text.
-    pub label: Prop<SharedString>,
-}
-
-/// The events of a [`Badge`].
-#[derive(Debug, Clone, PartialEq, Event)]
-pub enum BadgeEvent {
-    /// The badge was pressed.
-    Press,
-}
-
-/// A pill with a label; pressing it reports `onPress`.
-#[component]
-pub fn Badge(props: BadgeProps, cx: Scope<BadgeEvent>) -> impl IntoElement {
-    view()
-        .px_4()
-        .py_2()
-        .rounded_full()
-        .bg(move || theme().primary)
-        .active(|s| s.bg(move || theme().primary.opacity(0.9)))
-        .on_press(move || cx.emit(BadgeEvent::Press))
-        .child(text(props.label).text_color(move || theme().primary_foreground))
-}
-
-/// Text helpers.
 #[module]
-pub struct Format;
+pub struct Server;
 
-// A module: `Format.times(3)`. The struct's doc comment is the module's in
-// TS (`#[module]` on it and on this block).
 #[module]
-impl Format {
-    /// "once", "twice", "3 times".
-    pub fn times(count: u32) -> String {
-        match count {
-            1 => "once".to_owned(),
-            2 => "twice".to_owned(),
-            n => format!("{n} times"),
-        }
-    }
-}
+impl Server {
+    pub async fn pick_paths() -> Result<String, String> {
+        let paths = pick_paths(OpenDialog::files())
+            .await
+            .map_err(|err| err.to_string())?;
 
-/// A count kept in Rust.
-#[class]
-pub struct Counter {
-    count: u32,
-}
+        let path = paths
+            .and_then(|p| p.into_iter().next())
+            .map(|p| p.to_string_lossy().into_owned())
+            .ok_or_else(|| "no selection".to_string())?;
 
-// A class: `new Counter()`, `counter.increment()`, `counter.count`.
-#[class]
-impl Counter {
-    /// A counter at 0.
-    pub fn new() -> Self {
-        Counter { count: 0 }
-    }
-
-    /// Adds one; the new count.
-    pub fn increment(&mut self) -> u32 {
-        self.count += 1;
-        self.count
-    }
-
-    /// The count.
-    #[getter]
-    pub fn count(&self) -> u32 {
-        self.count
+        Ok(path)
     }
 }
