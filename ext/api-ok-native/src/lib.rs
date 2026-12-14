@@ -65,6 +65,8 @@ pub struct HttpResponse {
     pub ok: bool,
     /// Elapsed request time in milliseconds.
     pub duration_ms: u32,
+    /// Response body size in bytes.
+    pub size_bytes: u32,
     /// Response headers.
     pub headers: Vec<HttpHeader>,
     /// Response body as UTF-8 text.
@@ -272,10 +274,14 @@ impl Server {
         let res = fetch(core_req).await.map_err(|err| err.to_string())?;
         let duration_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
 
+        let body = res.text();
+        let size_bytes = body.len().min(u32::MAX as usize) as u32;
+
         Ok(HttpResponse {
             status: res.status(),
             ok: res.ok(),
             duration_ms,
+            size_bytes,
             headers: res
                 .head
                 .headers
@@ -285,7 +291,7 @@ impl Server {
                     value: v.clone(),
                 })
                 .collect(),
-            body: res.text(),
+            body,
         })
     }
 

@@ -9,6 +9,12 @@ export interface ResponsePanelProps {
   sending: boolean;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
 function formatBody(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
@@ -57,6 +63,9 @@ export function ResponsePanel(props: ResponsePanelProps) {
             </Text>
             <Text class="text-xs text-muted-foreground">
               {`${props.response.durationMs} ms`}
+            </Text>
+            <Text class="text-xs text-muted-foreground">
+              {formatBytes(props.response.sizeBytes)}
             </Text>
           </View>
         ) : null}
