@@ -13,6 +13,7 @@ export interface WorkspaceTreeProps {
   onNewRequest?: (parentDir: string) => void;
   onNewFolder?: (parentDir: string) => void;
   onClone?: (entry: TreeEntry) => void;
+  onMove?: (entry: TreeEntry) => void;
   onRename?: (entry: TreeEntry) => void;
   onDelete?: (entry: TreeEntry) => void;
 }
@@ -72,6 +73,9 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
               <Text class="text-sm">Clone</Text>
             </MenuItem>
           )}
+          <MenuItem onSelect={() => props.onMove?.(entry)}>
+            <Text class="text-sm">Move to...</Text>
+          </MenuItem>
           <MenuItem onSelect={() => props.onRename?.(entry)}>
             <Text class="text-sm">Rename</Text>
           </MenuItem>

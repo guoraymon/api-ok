@@ -14,6 +14,7 @@ import { Dialog } from "./components/ui/Dialog";
 import { Input } from "./components/ui/Input";
 import { Select } from "./components/ui/Select";
 import { EnvManagerDialog } from "./components/features/EnvManagerDialog";
+import { MoveEntryDialog, type MoveEntryTarget } from "./components/features/MoveEntryDialog";
 import { RequestBar, RequestPanel } from "./components/features/RequestPanel";
 import { ResponsePanel } from "./components/features/ResponsePanel";
 import { WorkspaceTree } from "./components/features/WorkspaceTree";
@@ -128,6 +129,7 @@ function App() {
   const dialogError = signal<string | null>(null);
   const dialogSubmitting = signal(false);
   const envManagerOpen = signal(false);
+  const moveTarget = signal<MoveEntryTarget | null>(null);
 
   const loadWorkspace = async (path: string) => {
     workspacePath.set(path);
@@ -141,6 +143,7 @@ function App() {
     dialogInput.set("");
     dialogError.set(null);
     envManagerOpen.set(false);
+    moveTarget.set(null);
     loadedDirs.clear();
     try {
       const [nodes, config] = await Promise.all([
@@ -221,15 +224,43 @@ function App() {
     }
   };
 
+  const mergeTreeChildren = (prev: TreeItem[], next: TreeItem[]): TreeItem[] => {
+    const prevById = new Map<string, TreeItem[]>();
+    for (const item of prev) {
+      if (item.children) {
+        prevById.set(item.id, item.children);
+      }
+    }
+    return next.map((item) => {
+      const existing = prevById.get(item.id);
+      return existing ? { ...item, children: existing } : item;
+    });
+  };
+
+  const findNodeChildren = (items: TreeItem[], dirPath: string): TreeItem[] => {
+    for (const item of items) {
+      if (item.id === dirPath) return item.children ?? [];
+      if (item.children) {
+        const found = findNodeChildren(item.children, dirPath);
+        if (found.length > 0) return found;
+      }
+    }
+    return [];
+  };
+
   const refreshDir = async (dirPath: string) => {
     const root = workspacePath();
     if (!root) return;
     const nodes = await Server.listDir(dirPath);
+    const nextItems = toTreeItems(nodes);
     loadedDirs.add(dirPath);
     if (dirPath === root) {
-      treeItems.set(toTreeItems(nodes));
+      treeItems.update((prev) => mergeTreeChildren(prev, nextItems));
     } else {
-      treeItems.update((items) => setNodeChildren(items, dirPath, toTreeItems(nodes)));
+      treeItems.update((prev) => {
+        const existing = findNodeChildren(prev, dirPath);
+        return setNodeChildren(prev, dirPath, mergeTreeChildren(existing, nextItems));
+      });
       if (!expanded().includes(dirPath)) {
         expanded.update((ids) => [...ids, dirPath]);
       }
@@ -269,6 +300,53 @@ function App() {
     });
     dialogInput.set("");
     dialogError.set(null);
+  };
+
+  const openMoveDialog = (entry: TreeEntry) => {
+    moveTarget.set({
+      id: entry.id,
+      label: entry.label,
+      isFolder: entry.folder,
+    });
+  };
+
+  const onConfirmMove = async (targetDir: string) => {
+    const target = moveTarget();
+    const root = workspacePath();
+    if (!target || !root) return;
+
+    const moved = await Server.moveEntry(target.id, targetDir);
+    const sourceParent = getParentDir(target.id, root);
+
+    if (target.isFolder) {
+      expanded.update((ids) =>
+        ids.map((id) => replacePathPrefix(id, target.id, moved.id))
+      );
+      for (const dir of Array.from(loadedDirs)) {
+        if (isSameOrDescendant(dir, target.id)) {
+          loadedDirs.delete(dir);
+        }
+      }
+    }
+
+    const curSelected = selected();
+    if (curSelected && isSameOrDescendant(curSelected, target.id)) {
+      selected.set(replacePathPrefix(curSelected, target.id, moved.id));
+    }
+
+    const curActive = activeRequestPath();
+    if (curActive && isSameOrDescendant(curActive, target.id)) {
+      activeRequestPath.set(replacePathPrefix(curActive, target.id, moved.id));
+    }
+
+    await refreshDir(sourceParent);
+    if (targetDir !== sourceParent) {
+      await refreshDir(targetDir);
+      if (targetDir !== root && !expanded().includes(targetDir)) {
+        expanded.update((ids) => [...ids, targetDir]);
+      }
+    }
+    moveTarget.set(null);
   };
 
   const closeDialog = () => {
@@ -503,6 +581,7 @@ function App() {
                 onNewRequest={(dir) => openCreateDialog("request", dir)}
                 onNewFolder={(dir) => openCreateDialog("folder", dir)}
                 onClone={openCloneDialog}
+                onMove={openMoveDialog}
                 onRename={openRenameDialog}
                 onDelete={openDeleteDialog}
               />
@@ -639,6 +718,14 @@ function App() {
         activeEnv={activeEnv()}
         onClose={() => envManagerOpen.set(false)}
         onSave={onSaveEnvironments}
+      />
+
+      <MoveEntryDialog
+        open={moveTarget() !== null}
+        workspaceRoot={workspacePath()}
+        entry={moveTarget()}
+        onClose={() => moveTarget.set(null)}
+        onConfirm={onConfirmMove}
       />
     </View>
   );
