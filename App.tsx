@@ -167,7 +167,7 @@ function App() {
         />
 
         <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="bg-border group-hover:bg-primary">
-          <ResizablePanel>
+          <ResizablePanel size={380} minSize={260}>
             <RequestPanel
               headers={headers()}
               body={body()}
@@ -175,7 +175,7 @@ function App() {
               onBodyChange={(v) => body.set(v)}
             />
           </ResizablePanel>
-          <ResizablePanel>
+          <ResizablePanel minSize={320}>
             <ResponsePanel
               response={response()}
               error={requestError()}
