@@ -2,9 +2,13 @@
 //! `App.tsx` imports from `api-ok-native`. Their TypeScript declarations are
 //! generated from these types into `.nsh/types/api-ok-native.d.ts`.
 
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
-use nsh_core::{file_dialog::OpenDialog, prelude::*};
+use nsh_core::{
+    file_dialog::OpenDialog,
+    platform::{HttpBody, HttpCache, HttpRequest as CoreHttpRequest},
+    prelude::*,
+};
 
 /// What the nshm exports to TSX, imported from `api-ok-native`.
 #[native_module("api-ok-native")]
@@ -47,6 +51,21 @@ pub struct HttpRequest {
     pub body: String,
 }
 
+/// An HTTP response returned by `Server.sendRequest`.
+#[derive(JsObject)]
+pub struct HttpResponse {
+    /// HTTP status code (e.g. `200`, `404`).
+    pub status: u16,
+    /// `true` when status is in `200..300`.
+    pub ok: bool,
+    /// Elapsed request time in milliseconds.
+    pub duration_ms: u32,
+    /// Response headers.
+    pub headers: Vec<HttpHeader>,
+    /// Response body as UTF-8 text.
+    pub body: String,
+}
+
 /// Native workspace operations exported to TSX.
 #[module]
 pub struct Server;
@@ -78,6 +97,60 @@ impl Server {
         blocking(move || read_and_parse_request(Path::new(&path)))
             .await
             .map_err(|err| err.to_string())?
+    }
+
+    /// Sends an HTTP request and resolves with its status, timing, headers, and body.
+    pub async fn send_request(request: HttpRequest) -> Result<HttpResponse, String> {
+        let url = request.url.trim().to_string();
+        if url.is_empty() {
+            return Err("URL is empty".to_string());
+        }
+
+        let method = request.method.trim().to_ascii_uppercase();
+        let headers = request
+            .headers
+            .into_iter()
+            .filter(|h| !h.key.trim().is_empty())
+            .map(|h| (h.key.trim().to_string(), h.value))
+            .collect();
+        let body = if request.body.is_empty() {
+            HttpBody::Empty
+        } else {
+            HttpBody::Bytes(request.body.into_bytes())
+        };
+
+        let core_req = CoreHttpRequest {
+            method: if method.is_empty() {
+                "GET".to_string()
+            } else {
+                method
+            },
+            url,
+            headers,
+            body,
+            follow_redirects: true,
+            cache: HttpCache::default(),
+        };
+
+        let started = Instant::now();
+        let res = fetch(core_req).await.map_err(|err| err.to_string())?;
+        let duration_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+
+        Ok(HttpResponse {
+            status: res.status(),
+            ok: res.ok(),
+            duration_ms,
+            headers: res
+                .head
+                .headers
+                .iter()
+                .map(|(k, v)| HttpHeader {
+                    key: k.clone(),
+                    value: v.clone(),
+                })
+                .collect(),
+            body: res.text(),
+        })
     }
 }
 
