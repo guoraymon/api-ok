@@ -1,5 +1,11 @@
+import { signal, View } from "nsh";
 import { Editor, type EditorProps } from "nsh/base";
-import { getVarDecorations } from "./VarInput";
+import {
+  getVarDecorations,
+  resolveVarHover,
+  VarHoverOverlay,
+  type VarHoverState,
+} from "./VarInput";
 
 export interface VarEditorProps
   extends Omit<EditorProps, "value" | "onChange" | "decorations"> {
@@ -9,13 +15,29 @@ export interface VarEditorProps
 }
 
 export function VarEditor(props: VarEditorProps) {
+  const hoverState = signal<VarHoverState | null>(null);
+
   return (
-    <Editor
-      {...props}
-      value={props.value}
-      onChange={({ value }) => props.onChange(value)}
-      decorations={getVarDecorations(props.value, props.vars ?? {})}
-      style={props.style ?? { flex: 1 }}
-    />
+    <View class="flex-1">
+      <Editor
+        {...props}
+        value={props.value}
+        onChange={({ value }) => {
+          hoverState.set(null);
+          props.onChange(value);
+        }}
+        decorations={getVarDecorations(props.value, props.vars ?? {})}
+        onHover={(event) => {
+          hoverState.set(resolveVarHover(props.value, props.vars ?? {}, event));
+          props.onHover?.(event);
+        }}
+        onHoverEnd={() => {
+          hoverState.set(null);
+          props.onHoverEnd?.();
+        }}
+        style={props.style ?? { flex: 1 }}
+      />
+      {hoverState() ? <VarHoverOverlay state={hoverState()!} /> : null}
+    </View>
   );
 }
