@@ -1,8 +1,8 @@
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { Server, type WorkspaceNode } from "api-ok-native";
+import { Server, type HttpHeader, type HttpResponse, type WorkspaceNode } from "api-ok-native";
 import { Button } from "./components/Button";
-import { Input } from "./components/Input";
+import { RequestBar, RequestPanel } from "./components/RequestPanel";
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { Editor, ResizablePanel, ResizablePanelGroup, type TreeItem } from "nsh/base";
 
@@ -27,12 +27,31 @@ function setNodeChildren(items: TreeItem[], targetId: string, children: TreeItem
   });
 }
 
+function findNode(items: TreeItem[], targetId: string): TreeItem | null {
+  for (const item of items) {
+    if (item.id === targetId) return item;
+    if (item.children) {
+      const found = findNode(item.children, targetId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 function App() {
   const workspacePath = signal<string | null>(null);
   const treeItems = signal<TreeItem[]>([]);
   const expanded = signal<string[]>([]);
   const selected = signal<string | null>(null);
   const loadedDirs = new Set<string>();
+
+  const method = signal("GET");
+  const url = signal("");
+  const headers = signal<HttpHeader[]>([]);
+  const body = signal("");
+  const sending = signal(false);
+  const response = signal<HttpResponse | null>(null);
+  const requestError = signal<string | null>(null);
 
   const loadWorkspace = async (path: string) => {
     workspacePath.set(path);
@@ -66,25 +85,46 @@ function App() {
     }
   };
 
+  const onSelectNode = async (id: string) => {
+    selected.set(id);
+    const node = findNode(treeItems(), id);
+    if (!node || node.expandable || node.children) return;
+    try {
+      const req = await Server.readRequest(id);
+      method.set(req.method);
+      url.set(req.url);
+      headers.set(req.headers);
+      body.set(req.body);
+      response.set(null);
+      requestError.set(null);
+    } catch (err) {
+      requestError.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   Storage.getItem("workspace-path").then((value) => {
     if (value) {
       void loadWorkspace(value);
     }
   });
 
-  const url = signal("");
-  const body = signal("");
-  const result = signal("");
-
   const onSend = async () => {
-    const res = await fetch(url(), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: body(),
-    });
-    result.set(await res.text());
+    sending.set(true);
+    requestError.set(null);
+    try {
+      const res = await Server.sendRequest({
+        method: method(),
+        url: url(),
+        headers: headers(),
+        body: body(),
+      });
+      response.set(res);
+    } catch (err) {
+      response.set(null);
+      requestError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      sending.set(false);
+    }
   };
 
   return (
@@ -111,24 +151,36 @@ function App() {
           selected={selected()}
           onExpandedChange={(ids) => expanded.set(ids)}
           onExpand={(id) => { void onExpandDir(id); }}
-          onSelectedChange={(id) => selected.set(id)}
+          onSelectedChange={(id) => { void onSelectNode(id); }}
         />
       </View>
 
       <View class="flex-1">
-        <View class="flex-row">
-          <Input value={url()} onChange={({ value }) => { url.set(value); }} />
-          <Button onPress={onSend}>
-            <Text>Send</Text>
-          </Button>
-        </View>
+        <RequestBar
+          method={method()}
+          url={url()}
+          sending={sending()}
+          onMethodChange={(v) => method.set(v)}
+          onUrlChange={(v) => url.set(v)}
+          onSend={() => { void onSend(); }}
+        />
 
-        <ResizablePanelGroup>
+        <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="bg-border group-hover:bg-primary">
           <ResizablePanel>
-            <Editor value={body()} onChange={({ value }) => { body.set(value); }} language="json" style={{ flex: 1 }} />
+            <RequestPanel
+              headers={headers()}
+              body={body()}
+              onHeadersChange={(v) => headers.set(v)}
+              onBodyChange={(v) => body.set(v)}
+            />
           </ResizablePanel>
           <ResizablePanel>
-            <Editor value={result()} language="json" readOnly style={{ flex: 1 }} />
+            <Editor
+              value={requestError() ?? response()?.body ?? ""}
+              language="json"
+              readOnly
+              style={{ flex: 1 }}
+            />
           </ResizablePanel>
         </ResizablePanelGroup>
       </View>
