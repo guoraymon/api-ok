@@ -2,14 +2,17 @@
 //! `App.tsx` imports from `api-ok-native`. Their TypeScript declarations are
 //! generated from these types into `.nsh/types/api-ok-native.d.ts`.
 
-use std::{collections::BTreeMap, io::ErrorKind, path::Path, time::Instant};
+mod config;
+mod http_file;
+mod workspace;
+
+use std::{path::Path, time::Instant};
 
 use nsh_core::{
     file_dialog::OpenDialog,
-    platform::{HttpBody, HttpCache, HttpRequest as CoreHttpRequest},
-    prelude::*,
+    platform::{HttpBody, HttpCache},
+    prelude::{JsObject, Registry, blocking, fetch, module, native_module, pick_paths},
 };
-use serde::Deserialize;
 
 /// What the nshm exports to TSX, imported from `api-ok-native`.
 #[native_module("api-ok-native")]
@@ -117,14 +120,52 @@ impl Server {
 
     /// Lists the direct children of `path`, sorted with directories first and then alphabetically.
     pub async fn list_dir(path: String) -> Result<Vec<WorkspaceNode>, String> {
-        blocking(move || read_dir_nodes(Path::new(&path)))
+        blocking(move || workspace::read_dir_nodes(Path::new(&path)))
             .await
             .map_err(|err| err.to_string())?
     }
 
     /// Reads and parses a `.http` or `.rest` file into an `HttpRequest`.
     pub async fn read_request(path: String) -> Result<HttpRequest, String> {
-        blocking(move || read_and_parse_request(Path::new(&path)))
+        blocking(move || http_file::read_and_parse_request(Path::new(&path)))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Creates a new subdirectory under `parent_path` and returns its `WorkspaceNode`.
+    pub async fn create_dir(parent_path: String, name: String) -> Result<WorkspaceNode, String> {
+        blocking(move || workspace::create_dir_entry(Path::new(&parent_path), &name))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Creates a new `.http` (or `.rest`) request file under `parent_path` and returns its `WorkspaceNode`.
+    pub async fn create_request(
+        parent_path: String,
+        name: String,
+    ) -> Result<WorkspaceNode, String> {
+        blocking(move || workspace::create_request_entry(Path::new(&parent_path), &name))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Serializes `request` in `.http` format and writes it to `path`.
+    pub async fn save_request(path: String, request: HttpRequest) -> Result<(), String> {
+        blocking(move || http_file::save_request_file(Path::new(&path), &request))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Renames a directory or request file and returns its updated `WorkspaceNode`.
+    pub async fn rename_entry(path: String, new_name: String) -> Result<WorkspaceNode, String> {
+        blocking(move || workspace::rename_fs_entry(Path::new(&path), &new_name))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Deletes a file or directory (recursively) at `path`.
+    pub async fn delete_entry(path: String) -> Result<(), String> {
+        blocking(move || workspace::delete_fs_entry(Path::new(&path)))
             .await
             .map_err(|err| err.to_string())?
     }
@@ -133,7 +174,7 @@ impl Server {
     pub async fn read_workspace_config(
         workspace_path: String,
     ) -> Result<Option<WorkspaceConfig>, String> {
-        blocking(move || read_workspace_config_file(Path::new(&workspace_path)))
+        blocking(move || config::read_workspace_config_file(Path::new(&workspace_path)))
             .await
             .map_err(|err| err.to_string())?
     }
@@ -143,7 +184,7 @@ impl Server {
         workspace_path: String,
         active: String,
     ) -> Result<(), String> {
-        blocking(move || update_active_environment(Path::new(&workspace_path), &active))
+        blocking(move || config::update_active_environment(Path::new(&workspace_path), &active))
             .await
             .map_err(|err| err.to_string())?
     }
@@ -168,7 +209,7 @@ impl Server {
             HttpBody::Bytes(request.body.into_bytes())
         };
 
-        let core_req = CoreHttpRequest {
+        let core_req = nsh_core::platform::HttpRequest {
             method: if method.is_empty() {
                 "GET".to_string()
             } else {
@@ -200,260 +241,5 @@ impl Server {
                 .collect(),
             body: res.text(),
         })
-    }
-}
-
-const IGNORED_DIRS: &[&str] = &[".git"];
-const ALLOWED_EXTENSIONS: &[&str] = &["http", "rest"];
-const WORKSPACE_CONFIG_FILE: &str = ".api-ok.json";
-
-#[derive(Deserialize)]
-struct RawWorkspaceConfig {
-    name: Option<String>,
-    active: Option<String>,
-    #[serde(default)]
-    environments: Vec<RawWorkspaceEnvironment>,
-}
-
-#[derive(Deserialize)]
-struct RawWorkspaceEnvironment {
-    name: String,
-    #[serde(default)]
-    variables: BTreeMap<String, String>,
-}
-
-fn parse_workspace_config(content: &str) -> Result<WorkspaceConfig, String> {
-    let raw: RawWorkspaceConfig =
-        serde_json::from_str(content).map_err(|err| format!("Invalid .api-ok.json: {err}"))?;
-
-    let environments = raw
-        .environments
-        .into_iter()
-        .map(|env| WorkspaceEnvironment {
-            name: env.name,
-            variables: env
-                .variables
-                .into_iter()
-                .map(|(key, value)| EnvVariable { key, value })
-                .collect(),
-        })
-        .collect();
-
-    Ok(WorkspaceConfig {
-        name: raw.name,
-        active: raw.active,
-        environments,
-    })
-}
-
-fn read_workspace_config_file(workspace_dir: &Path) -> Result<Option<WorkspaceConfig>, String> {
-    let path = workspace_dir.join(WORKSPACE_CONFIG_FILE);
-    match std::fs::read_to_string(&path) {
-        Ok(content) => parse_workspace_config(&content).map(Some),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.to_string()),
-    }
-}
-
-fn update_active_environment(workspace_dir: &Path, active: &str) -> Result<(), String> {
-    let path = workspace_dir.join(WORKSPACE_CONFIG_FILE);
-    let content = std::fs::read_to_string(&path).map_err(|err| err.to_string())?;
-    let mut value: serde_json::Value =
-        serde_json::from_str(&content).map_err(|err| format!("Invalid .api-ok.json: {err}"))?;
-    let obj = value
-        .as_object_mut()
-        .ok_or_else(|| "Invalid .api-ok.json: root must be an object".to_string())?;
-    obj.insert(
-        "active".to_string(),
-        serde_json::Value::String(active.to_string()),
-    );
-    let updated = serde_json::to_string_pretty(&value).map_err(|err| err.to_string())?;
-    std::fs::write(&path, format!("{updated}\n")).map_err(|err| err.to_string())
-}
-
-fn is_allowed_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ALLOWED_EXTENSIONS.iter().any(|a| ext.eq_ignore_ascii_case(a)))
-        .unwrap_or(false)
-}
-
-fn read_dir_nodes(dir: &Path) -> Result<Vec<WorkspaceNode>, String> {
-    let entries = std::fs::read_dir(dir).map_err(|err| err.to_string())?;
-    let mut nodes = Vec::new();
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let label = entry.file_name().to_string_lossy().into_owned();
-        let is_dir = entry
-            .file_type()
-            .map(|ft| ft.is_dir() || (ft.is_symlink() && path.is_dir()))
-            .unwrap_or(false);
-
-        if is_dir {
-            if IGNORED_DIRS.contains(&label.as_str()) {
-                continue;
-            }
-        } else if !is_allowed_file(&path) {
-            continue;
-        }
-
-        let label = if is_dir {
-            label
-        } else {
-            path.file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or(label)
-        };
-
-        nodes.push(WorkspaceNode {
-            id: path.to_string_lossy().into_owned(),
-            label,
-            children: None,
-            expandable: if is_dir { Some(true) } else { None },
-        });
-    }
-
-    nodes.sort_by(|a, b| {
-        let a_dir = a.expandable.unwrap_or(false);
-        let b_dir = b.expandable.unwrap_or(false);
-        b_dir
-            .cmp(&a_dir)
-            .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
-            .then_with(|| a.label.cmp(&b.label))
-    });
-
-    Ok(nodes)
-}
-
-fn read_and_parse_request(path: &Path) -> Result<HttpRequest, String> {
-    let content = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-    Ok(parse_http_request(&content))
-}
-
-fn parse_http_request(content: &str) -> HttpRequest {
-    let normalized = content.replace("\r\n", "\n");
-    let mut lines = normalized.lines();
-
-    let mut method = "GET".to_string();
-    let mut url = String::new();
-
-    // 1. Find the first request line (skip blank lines and comments).
-    for line in lines.by_ref() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
-            continue;
-        }
-        let mut parts = trimmed.split_whitespace();
-        if let (Some(first), Some(second)) = (parts.next(), parts.next()) {
-            method = first.to_ascii_uppercase();
-            url = second.to_string();
-        } else {
-            url = trimmed.to_string();
-        }
-        break;
-    }
-
-    // 2. Parse headers until the first blank line or `###` separator.
-    let mut headers = Vec::new();
-    for line in lines.by_ref() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            break;
-        }
-        if trimmed.starts_with("###") {
-            return HttpRequest {
-                method,
-                url,
-                headers,
-                body: String::new(),
-            };
-        }
-        if trimmed.starts_with('#') || trimmed.starts_with("//") {
-            continue;
-        }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            headers.push(HttpHeader {
-                key: k.trim().to_string(),
-                value: v.trim().to_string(),
-            });
-        }
-    }
-
-    // 3. Collect remaining lines as body until EOF or `###`.
-    let body_lines: Vec<&str> = lines
-        .take_while(|line| !line.trim_start().starts_with("###"))
-        .collect();
-    let body = body_lines.join("\n").trim_end_matches('\n').to_string();
-
-    HttpRequest {
-        method,
-        url,
-        headers,
-        body,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_post_request_with_headers_and_body() {
-        let raw = "\
-# Create user
-POST https://api.example.com/users HTTP/1.1
-Content-Type: application/json
-Authorization: Bearer token123
-
-{
-  \"name\": \"alice\"
-}
-";
-        let req = parse_http_request(raw);
-        assert_eq!(req.method, "POST");
-        assert_eq!(req.url, "https://api.example.com/users");
-        assert_eq!(req.headers.len(), 2);
-        assert_eq!(req.headers[0].key, "Content-Type");
-        assert_eq!(req.headers[0].value, "application/json");
-        assert_eq!(req.headers[1].key, "Authorization");
-        assert_eq!(req.headers[1].value, "Bearer token123");
-        assert_eq!(req.body, "{\n  \"name\": \"alice\"\n}");
-    }
-
-    #[test]
-    fn defaults_method_to_get_when_omitted() {
-        let req = parse_http_request("https://api.example.com/ping\n");
-        assert_eq!(req.method, "GET");
-        assert_eq!(req.url, "https://api.example.com/ping");
-        assert!(req.headers.is_empty());
-        assert!(req.body.is_empty());
-    }
-
-    #[test]
-    fn parses_workspace_config_json() {
-        let raw = r#"{
-  "name": "Demo Workspace",
-  "active": "staging",
-  "environments": [
-    {
-      "name": "staging",
-      "variables": {
-        "host": "https://api.example.com/",
-        "token": "demo-token"
-      }
-    }
-  ]
-}"#;
-        let cfg = parse_workspace_config(raw).expect("valid config");
-        assert_eq!(cfg.name.as_deref(), Some("Demo Workspace"));
-        assert_eq!(cfg.active.as_deref(), Some("staging"));
-        assert_eq!(cfg.environments.len(), 1);
-        assert_eq!(cfg.environments[0].name, "staging");
-        assert_eq!(cfg.environments[0].variables.len(), 2);
-        assert!(cfg.environments[0]
-            .variables
-            .iter()
-            .any(|v| v.key == "host" && v.value == "https://api.example.com/"));
     }
 }
