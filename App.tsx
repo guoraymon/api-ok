@@ -1,10 +1,10 @@
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Server, type HttpHeader, type HttpResponse, type WorkspaceNode } from "api-ok-native";
-import { Button } from "./components/Button";
-import { RequestBar, RequestPanel } from "./components/RequestPanel";
-import { ResponsePanel } from "./components/ResponsePanel";
-import { WorkspaceTree } from "./components/WorkspaceTree";
+import { Button } from "./components/ui/Button";
+import { RequestBar, RequestPanel } from "./components/features/RequestPanel";
+import { ResponsePanel } from "./components/features/ResponsePanel";
+import { WorkspaceTree } from "./components/features/WorkspaceTree";
 import { ResizablePanel, ResizablePanelGroup, type TreeItem } from "nsh/base";
 
 function toTreeItems(nodes: WorkspaceNode[]): TreeItem[] {

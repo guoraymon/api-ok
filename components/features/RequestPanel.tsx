@@ -1,10 +1,10 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Editor } from "nsh/base";
 import type { HttpHeader } from "api-ok-native";
-import { Button } from "./Button";
-import { Input } from "./Input";
-import { Select } from "./Select";
-import { Tab, Tabs } from "./Tabs";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Select } from "../ui/Select";
+import { Tab, Tabs } from "../ui/Tabs";
 
 const HTTP_METHOD_ITEMS = [
   { value: "GET", title: "GET" },

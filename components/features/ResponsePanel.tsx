@@ -1,7 +1,7 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Editor } from "nsh/base";
 import type { HttpResponse } from "api-ok-native";
-import { Tab, Tabs } from "./Tabs";
+import { Tab, Tabs } from "../ui/Tabs";
 
 export interface ResponsePanelProps {
   response: HttpResponse | null;
