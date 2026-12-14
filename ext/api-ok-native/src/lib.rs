@@ -25,6 +25,28 @@ pub struct WorkspaceNode {
     pub expandable: Option<bool>,
 }
 
+/// A single HTTP header key-value pair.
+#[derive(JsObject)]
+pub struct HttpHeader {
+    /// Header name.
+    pub key: String,
+    /// Header value.
+    pub value: String,
+}
+
+/// A parsed HTTP request from a `.http` or `.rest` file.
+#[derive(JsObject)]
+pub struct HttpRequest {
+    /// HTTP method (e.g. `GET`, `POST`).
+    pub method: String,
+    /// Target request URL.
+    pub url: String,
+    /// Request headers.
+    pub headers: Vec<HttpHeader>,
+    /// Request body text.
+    pub body: String,
+}
+
 /// Native workspace operations exported to TSX.
 #[module]
 pub struct Server;
@@ -47,6 +69,13 @@ impl Server {
     /// Lists the direct children of `path`, sorted with directories first and then alphabetically.
     pub async fn list_dir(path: String) -> Result<Vec<WorkspaceNode>, String> {
         blocking(move || read_dir_nodes(Path::new(&path)))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Reads and parses a `.http` or `.rest` file into an `HttpRequest`.
+    pub async fn read_request(path: String) -> Result<HttpRequest, String> {
+        blocking(move || read_and_parse_request(Path::new(&path)))
             .await
             .map_err(|err| err.to_string())?
     }
@@ -108,4 +137,109 @@ fn read_dir_nodes(dir: &Path) -> Result<Vec<WorkspaceNode>, String> {
     });
 
     Ok(nodes)
+}
+
+fn read_and_parse_request(path: &Path) -> Result<HttpRequest, String> {
+    let content = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    Ok(parse_http_request(&content))
+}
+
+fn parse_http_request(content: &str) -> HttpRequest {
+    let normalized = content.replace("\r\n", "\n");
+    let mut lines = normalized.lines();
+
+    let mut method = "GET".to_string();
+    let mut url = String::new();
+
+    // 1. Find the first request line (skip blank lines and comments).
+    for line in lines.by_ref() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        if let (Some(first), Some(second)) = (parts.next(), parts.next()) {
+            method = first.to_ascii_uppercase();
+            url = second.to_string();
+        } else {
+            url = trimmed.to_string();
+        }
+        break;
+    }
+
+    // 2. Parse headers until the first blank line or `###` separator.
+    let mut headers = Vec::new();
+    for line in lines.by_ref() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if trimmed.starts_with("###") {
+            return HttpRequest {
+                method,
+                url,
+                headers,
+                body: String::new(),
+            };
+        }
+        if trimmed.starts_with('#') || trimmed.starts_with("//") {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            headers.push(HttpHeader {
+                key: k.trim().to_string(),
+                value: v.trim().to_string(),
+            });
+        }
+    }
+
+    // 3. Collect remaining lines as body until EOF or `###`.
+    let body_lines: Vec<&str> = lines
+        .take_while(|line| !line.trim_start().starts_with("###"))
+        .collect();
+    let body = body_lines.join("\n").trim_end_matches('\n').to_string();
+
+    HttpRequest {
+        method,
+        url,
+        headers,
+        body,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_post_request_with_headers_and_body() {
+        let raw = "\
+# Create user
+POST https://api.example.com/users HTTP/1.1
+Content-Type: application/json
+Authorization: Bearer token123
+
+{
+  \"name\": \"alice\"
+}
+";
+        let req = parse_http_request(raw);
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.url, "https://api.example.com/users");
+        assert_eq!(req.headers.len(), 2);
+        assert_eq!(req.headers[0].key, "Content-Type");
+        assert_eq!(req.headers[0].value, "application/json");
+        assert_eq!(req.headers[1].key, "Authorization");
+        assert_eq!(req.headers[1].value, "Bearer token123");
+        assert_eq!(req.body, "{\n  \"name\": \"alice\"\n}");
+    }
+
+    #[test]
+    fn defaults_method_to_get_when_omitted() {
+        let req = parse_http_request("https://api.example.com/ping\n");
+        assert_eq!(req.method, "GET");
+        assert_eq!(req.url, "https://api.example.com/ping");
+        assert!(req.headers.is_empty());
+        assert!(req.body.is_empty());
+    }
 }
