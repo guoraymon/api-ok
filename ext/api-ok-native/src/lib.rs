@@ -196,6 +196,23 @@ impl Server {
             .map_err(|err| err.to_string())?
     }
 
+    /// Saves workspace environments and active environment name to `<workspace_path>/.api-ok.json`.
+    pub async fn save_workspace_environments(
+        workspace_path: String,
+        environments: Vec<WorkspaceEnvironment>,
+        active: Option<String>,
+    ) -> Result<WorkspaceConfig, String> {
+        blocking(move || {
+            config::save_workspace_environments(
+                Path::new(&workspace_path),
+                &environments,
+                active.as_deref(),
+            )
+        })
+        .await
+        .map_err(|err| err.to_string())?
+    }
+
     /// Sends an HTTP request and resolves with its status, timing, headers, and body.
     pub async fn send_request(request: HttpRequest) -> Result<HttpResponse, String> {
         let url = request.url.trim().to_string();
