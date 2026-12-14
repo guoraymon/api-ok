@@ -1,12 +1,31 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { effect, Scroll, signal, Text, View, WebView } from "nsh";
 import { Editor } from "nsh/base";
 import type { HttpResponse } from "api-ok-native";
+import { Select } from "../ui/Select";
 import { Tab, Tabs } from "../ui/Tabs";
 
 export interface ResponsePanelProps {
   response: HttpResponse | null;
   error: string | null;
   sending: boolean;
+}
+
+type BodyViewMode = "json" | "html" | "text";
+
+const VIEW_MODE_ITEMS: { value: BodyViewMode; title: string }[] = [
+  { value: "json", title: "JSON" },
+  { value: "html", title: "HTML" },
+  { value: "text", title: "Text" },
+];
+
+function detectViewMode(response: HttpResponse): BodyViewMode {
+  const contentType =
+    response.headers
+      .find((h) => h.key.toLowerCase() === "content-type")
+      ?.value.toLowerCase() ?? "";
+  if (contentType.includes("json")) return "json";
+  if (contentType.includes("text/html")) return "html";
+  return "text";
 }
 
 function formatBytes(bytes: number): string {
@@ -27,6 +46,24 @@ function formatBody(raw: string): string {
 
 export function ResponsePanel(props: ResponsePanelProps) {
   const activeTab = signal<"body" | "headers">("body");
+  const viewMode = signal<BodyViewMode>("json");
+  const webViewError = signal<string | null>(null);
+
+  effect(() => {
+    const res = props.response;
+    webViewError.set(null);
+    if (res) {
+      viewMode.set(detectViewMode(res));
+    }
+  });
+
+  const handleViewModeChange = (event: { value: string | null }) => {
+    const value = event.value;
+    if (value === "json" || value === "html" || value === "text") {
+      webViewError.set(null);
+      viewMode.set(value);
+    }
+  };
 
   return (
     <View class="flex-1 bg-panel">
@@ -84,12 +121,43 @@ export function ResponsePanel(props: ResponsePanelProps) {
           <Text class="text-xs text-muted-foreground">Send a request to see the response</Text>
         </View>
       ) : activeTab() === "body" ? (
-        <Editor
-          value={formatBody(props.response.body)}
-          language="json"
-          readOnly
-          style={{ flex: 1 }}
-        />
+        <View class="flex-1">
+          <View class="flex-row items-center px-2 py-1.5 border-b border-divider">
+            <Select
+              value={viewMode()}
+              items={VIEW_MODE_ITEMS}
+              onChange={handleViewModeChange}
+              triggerClass="h-6 px-2 min-w-20"
+            />
+          </View>
+
+          {viewMode() === "json" ? (
+            <Editor
+              value={formatBody(props.response.body)}
+              language="json"
+              readOnly
+              style={{ flex: 1 }}
+            />
+          ) : viewMode() === "html" ? (
+            webViewError() ? (
+              <View class="flex-1 p-3">
+                <Text class="text-sm text-destructive">{webViewError()}</Text>
+              </View>
+            ) : (
+              <WebView
+                html={props.response.body}
+                style={{ flex: 1 }}
+                onError={(e) => webViewError.set(e.message || "Failed to render HTML preview")}
+              />
+            )
+          ) : (
+            <Editor
+              value={props.response.body}
+              readOnly
+              style={{ flex: 1 }}
+            />
+          )}
+        </View>
       ) : (
         <Scroll class="flex-1 p-2">
           <View class="gap-1">
