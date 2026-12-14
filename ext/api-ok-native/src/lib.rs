@@ -163,6 +163,13 @@ impl Server {
             .map_err(|err| err.to_string())?
     }
 
+    /// Clones a request file in the same directory with `new_name` and returns its new `WorkspaceNode`.
+    pub async fn clone_request(path: String, new_name: String) -> Result<WorkspaceNode, String> {
+        blocking(move || workspace::clone_request_entry(Path::new(&path), &new_name))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
     /// Deletes a file or directory (recursively) at `path`.
     pub async fn delete_entry(path: String) -> Result<(), String> {
         blocking(move || workspace::delete_fs_entry(Path::new(&path)))

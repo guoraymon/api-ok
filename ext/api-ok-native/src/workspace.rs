@@ -183,6 +183,42 @@ pub(crate) fn rename_fs_entry(src: &Path, new_name: &str) -> Result<WorkspaceNod
     })
 }
 
+pub(crate) fn clone_request_entry(src: &Path, new_name: &str) -> Result<WorkspaceNode, String> {
+    let meta = std::fs::metadata(src).map_err(|err| err.to_string())?;
+    if meta.is_dir() {
+        return Err("Cannot clone a directory".to_string());
+    }
+
+    let parent = src
+        .parent()
+        .ok_or_else(|| "Cannot determine parent directory".to_string())?;
+    let current_ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| ALLOWED_EXTENSIONS.iter().any(|a| e.eq_ignore_ascii_case(a)))
+        .unwrap_or("http");
+    let file_name = resolve_request_filename(new_name, current_ext)?;
+    let dest = parent.join(&file_name);
+
+    if dest.exists() {
+        return Err("Target already exists".to_string());
+    }
+
+    std::fs::copy(src, &dest).map_err(|err| err.to_string())?;
+
+    let label = dest
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or(file_name);
+
+    Ok(WorkspaceNode {
+        id: dest.to_string_lossy().into_owned(),
+        label,
+        children: None,
+        expandable: None,
+    })
+}
+
 pub(crate) fn delete_fs_entry(target: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(target).map_err(|err| err.to_string())?;
     if meta.is_dir() {
@@ -240,6 +276,18 @@ mod tests {
         assert_eq!(renamed_req.label, "delete-user");
         assert!(renamed_req.id.ends_with("delete-user.http"));
         assert!(Path::new(&renamed_req.id).is_file());
+
+        // Clone request with custom name (preserves content & .http extension)
+        let cloned = clone_request_entry(Path::new(&renamed_req.id), "delete-user-copy")
+            .expect("clone request");
+        assert_eq!(cloned.label, "delete-user-copy");
+        assert!(cloned.id.ends_with("delete-user-copy.http"));
+        let cloned_loaded = read_and_parse_request(Path::new(&cloned.id)).expect("read cloned");
+        assert_eq!(cloned_loaded.method, "DELETE");
+        assert_eq!(cloned_loaded.url, "https://api.example.com/users/1");
+
+        // Reject duplicate target name
+        assert!(clone_request_entry(Path::new(&renamed_req.id), "delete-user-copy").is_err());
 
         // Delete request & directory
         delete_fs_entry(Path::new(&renamed_req.id)).expect("delete request");

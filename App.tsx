@@ -69,6 +69,7 @@ function replacePathPrefix(path: string, oldPrefix: string, newPrefix: string): 
 
 type WorkspaceDialog =
   | { kind: "create"; mode: "request" | "folder"; parentDir: string }
+  | { kind: "clone"; id: string; label: string }
   | { kind: "rename"; id: string; label: string; isFolder: boolean }
   | { kind: "delete"; id: string; label: string; isFolder: boolean };
 
@@ -81,6 +82,7 @@ function interpolateVars(text: string, vars: Record<string, string>): string {
 function getDialogTitle(d: WorkspaceDialog | null): string {
   if (!d) return "";
   if (d.kind === "create") return d.mode === "folder" ? "New Folder" : "New Request";
+  if (d.kind === "clone") return "Clone Request";
   if (d.kind === "rename") return `Rename ${d.isFolder ? "Folder" : "Request"}`;
   return `Delete ${d.isFolder ? "Folder" : "Request"}`;
 }
@@ -214,6 +216,13 @@ function App() {
     dialogError.set(null);
   };
 
+  const openCloneDialog = (entry: TreeEntry) => {
+    if (entry.folder) return;
+    dialog.set({ kind: "clone", id: entry.id, label: entry.label });
+    dialogInput.set(`${entry.label}-copy`);
+    dialogError.set(null);
+  };
+
   const openRenameDialog = (entry: TreeEntry) => {
     dialog.set({
       kind: "rename",
@@ -263,6 +272,11 @@ function App() {
         } else {
           selected.set(created.id);
         }
+      } else if (current.kind === "clone") {
+        const cloned = await Server.cloneRequest(current.id, dialogInput());
+        await refreshDir(getParentDir(current.id, root));
+        dialog.set(null);
+        await onSelectNode(cloned.id);
       } else if (current.kind === "rename") {
         const renamed = await Server.renameEntry(current.id, dialogInput());
         const parentDir = getParentDir(current.id, root);
@@ -449,6 +463,7 @@ function App() {
                 onSelectedChange={(id) => { void onSelectNode(id); }}
                 onNewRequest={(dir) => openCreateDialog("request", dir)}
                 onNewFolder={(dir) => openCreateDialog("folder", dir)}
+                onClone={openCloneDialog}
                 onRename={openRenameDialog}
                 onDelete={openDeleteDialog}
               />
@@ -567,9 +582,11 @@ function App() {
                     ? "Working..."
                     : dialog()?.kind === "create"
                       ? "Create"
-                      : dialog()?.kind === "rename"
-                        ? "Rename"
-                        : "Delete"}
+                      : dialog()?.kind === "clone"
+                        ? "Clone"
+                        : dialog()?.kind === "rename"
+                          ? "Rename"
+                          : "Delete"}
                 </Text>
               </Button>
             </View>
@@ -580,4 +597,15 @@ function App() {
   );
 }
 
-mount(() => <Window id="main">{App}</Window>);
+mount(() => (
+  <Window
+    id="main"
+    title="api-ok"
+    defaultSize={{ width: 1280, height: 800 }}
+    minSize={{ width: 900, height: 600 }}
+    defaultPosition="center"
+    restoreBounds
+  >
+    {App}
+  </Window>
+));
