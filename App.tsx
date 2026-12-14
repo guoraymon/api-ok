@@ -3,8 +3,9 @@ import { Window } from "nsh/desktop";
 import { Server, type HttpHeader, type HttpResponse, type WorkspaceNode } from "api-ok-native";
 import { Button } from "./components/Button";
 import { RequestBar, RequestPanel } from "./components/RequestPanel";
+import { ResponsePanel } from "./components/ResponsePanel";
 import { WorkspaceTree } from "./components/WorkspaceTree";
-import { Editor, ResizablePanel, ResizablePanelGroup, type TreeItem } from "nsh/base";
+import { ResizablePanel, ResizablePanelGroup, type TreeItem } from "nsh/base";
 
 function toTreeItems(nodes: WorkspaceNode[]): TreeItem[] {
   return nodes.map((node) => ({
@@ -175,11 +176,10 @@ function App() {
             />
           </ResizablePanel>
           <ResizablePanel>
-            <Editor
-              value={requestError() ?? response()?.body ?? ""}
-              language="json"
-              readOnly
-              style={{ flex: 1 }}
+            <ResponsePanel
+              response={response()}
+              error={requestError()}
+              sending={sending()}
             />
           </ResizablePanel>
         </ResizablePanelGroup>
