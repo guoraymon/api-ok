@@ -1,7 +1,14 @@
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { Server, type HttpHeader, type HttpResponse, type WorkspaceNode } from "api-ok-native";
+import {
+  Server,
+  type HttpHeader,
+  type HttpResponse,
+  type WorkspaceConfig,
+  type WorkspaceNode,
+} from "api-ok-native";
 import { Button } from "./components/ui/Button";
+import { Select } from "./components/ui/Select";
 import { RequestBar, RequestPanel } from "./components/features/RequestPanel";
 import { ResponsePanel } from "./components/features/ResponsePanel";
 import { WorkspaceTree } from "./components/features/WorkspaceTree";
@@ -39,8 +46,16 @@ function findNode(items: TreeItem[], targetId: string): TreeItem | null {
   return null;
 }
 
+function interpolateVars(text: string, vars: Record<string, string>): string {
+  return text.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (match, key: string) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
+  );
+}
+
 function App() {
   const workspacePath = signal<string | null>(null);
+  const workspaceConfig = signal<WorkspaceConfig | null>(null);
+  const activeEnv = signal<string | null>(null);
   const treeItems = signal<TreeItem[]>([]);
   const expanded = signal<string[]>([]);
   const selected = signal<string | null>(null);
@@ -56,16 +71,50 @@ function App() {
 
   const loadWorkspace = async (path: string) => {
     workspacePath.set(path);
+    workspaceConfig.set(null);
+    activeEnv.set(null);
     expanded.set([]);
     selected.set(null);
     loadedDirs.clear();
     try {
-      const nodes = await Server.listDir(path);
+      const [nodes, config] = await Promise.all([
+        Server.listDir(path),
+        Server.readWorkspaceConfig(path).catch(() => null),
+      ]);
       loadedDirs.add(path);
       treeItems.set(toTreeItems(nodes));
+      workspaceConfig.set(config);
+      if (config && config.environments.length > 0) {
+        const matched = config.environments.find((e) => e.name === config.active);
+        activeEnv.set(matched ? matched.name : config.environments[0].name);
+      }
     } catch {
       treeItems.set([]);
     }
+  };
+
+  const onSelectEnv = async (envName: string) => {
+    activeEnv.set(envName);
+    const path = workspacePath();
+    if (!path) return;
+    try {
+      await Server.setActiveEnvironment(path, envName);
+    } catch {
+      // Keep UI selection even if persisting fails.
+    }
+  };
+
+  const activeEnvVars = (): Record<string, string> => {
+    const config = workspaceConfig();
+    const current = activeEnv();
+    if (!config || !current) return {};
+    const env = config.environments.find((e) => e.name === current);
+    if (!env) return {};
+    const vars: Record<string, string> = {};
+    for (const v of env.variables) {
+      vars[v.key] = v.value;
+    }
+    return vars;
   };
 
   const onOpenWorkspace = async () => {
@@ -113,11 +162,15 @@ function App() {
     sending.set(true);
     requestError.set(null);
     try {
+      const vars = activeEnvVars();
       const res = await Server.sendRequest({
         method: method(),
-        url: url(),
-        headers: headers(),
-        body: body(),
+        url: interpolateVars(url(), vars),
+        headers: headers().map((h) => ({
+          key: interpolateVars(h.key, vars),
+          value: interpolateVars(h.value, vars),
+        })),
+        body: interpolateVars(body(), vars),
       });
       response.set(res);
     } catch (err) {
@@ -139,12 +192,34 @@ function App() {
       }}
     >
       <View class="w-64 bg-panel border-r border-border">
-        <View class="flex-row items-center justify-between px-3 py-2 border-b border-divider">
-          <Text class="text-sm font-medium text-foreground">Workspace</Text>
+        <View class="flex-row items-center justify-between gap-2 px-3 py-2 border-b border-divider">
+          <Text class="flex-1 text-sm font-medium text-foreground truncate">
+            {workspaceConfig()?.name || "Workspace"}
+          </Text>
           <Button variant="ghost" onPress={onOpenWorkspace}>
             <Text>Open</Text>
           </Button>
         </View>
+
+        {(workspaceConfig()?.environments.length ?? 0) > 0 ? (
+          <View class="px-2 py-1.5 border-b border-divider">
+            <Select
+              items={(workspaceConfig()?.environments ?? []).map((env) => ({
+                value: env.name,
+                title: env.name,
+              }))}
+              value={activeEnv() ?? undefined}
+              placeholder="Select environment"
+              onChange={({ value }) => {
+                if (value) {
+                  void onSelectEnv(value);
+                }
+              }}
+              accessibilityLabel="Active environment"
+              triggerClass="w-full"
+            />
+          </View>
+        ) : null}
 
         <WorkspaceTree
           items={treeItems()}

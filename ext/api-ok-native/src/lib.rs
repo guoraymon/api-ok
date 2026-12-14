@@ -2,13 +2,14 @@
 //! `App.tsx` imports from `api-ok-native`. Their TypeScript declarations are
 //! generated from these types into `.nsh/types/api-ok-native.d.ts`.
 
-use std::{path::Path, time::Instant};
+use std::{collections::BTreeMap, io::ErrorKind, path::Path, time::Instant};
 
 use nsh_core::{
     file_dialog::OpenDialog,
     platform::{HttpBody, HttpCache, HttpRequest as CoreHttpRequest},
     prelude::*,
 };
+use serde::Deserialize;
 
 /// What the nshm exports to TSX, imported from `api-ok-native`.
 #[native_module("api-ok-native")]
@@ -66,6 +67,35 @@ pub struct HttpResponse {
     pub body: String,
 }
 
+/// A single environment variable key-value pair.
+#[derive(JsObject)]
+pub struct EnvVariable {
+    /// Variable name (e.g. `host`).
+    pub key: String,
+    /// Variable value.
+    pub value: String,
+}
+
+/// An environment entry defined in `.api-ok.json`.
+#[derive(JsObject)]
+pub struct WorkspaceEnvironment {
+    /// Environment name (e.g. `staging`).
+    pub name: String,
+    /// Variables belonging to this environment.
+    pub variables: Vec<EnvVariable>,
+}
+
+/// Workspace configuration loaded from `.api-ok.json`.
+#[derive(JsObject)]
+pub struct WorkspaceConfig {
+    /// Optional workspace display name.
+    pub name: Option<String>,
+    /// Name of the currently active environment.
+    pub active: Option<String>,
+    /// Available environments.
+    pub environments: Vec<WorkspaceEnvironment>,
+}
+
 /// Native workspace operations exported to TSX.
 #[module]
 pub struct Server;
@@ -95,6 +125,25 @@ impl Server {
     /// Reads and parses a `.http` or `.rest` file into an `HttpRequest`.
     pub async fn read_request(path: String) -> Result<HttpRequest, String> {
         blocking(move || read_and_parse_request(Path::new(&path)))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Reads `.api-ok.json` from `workspace_path`, returning `null` if the file does not exist.
+    pub async fn read_workspace_config(
+        workspace_path: String,
+    ) -> Result<Option<WorkspaceConfig>, String> {
+        blocking(move || read_workspace_config_file(Path::new(&workspace_path)))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// Updates the `"active"` environment in `<workspace_path>/.api-ok.json`.
+    pub async fn set_active_environment(
+        workspace_path: String,
+        active: String,
+    ) -> Result<(), String> {
+        blocking(move || update_active_environment(Path::new(&workspace_path), &active))
             .await
             .map_err(|err| err.to_string())?
     }
@@ -156,6 +205,71 @@ impl Server {
 
 const IGNORED_DIRS: &[&str] = &[".git"];
 const ALLOWED_EXTENSIONS: &[&str] = &["http", "rest"];
+const WORKSPACE_CONFIG_FILE: &str = ".api-ok.json";
+
+#[derive(Deserialize)]
+struct RawWorkspaceConfig {
+    name: Option<String>,
+    active: Option<String>,
+    #[serde(default)]
+    environments: Vec<RawWorkspaceEnvironment>,
+}
+
+#[derive(Deserialize)]
+struct RawWorkspaceEnvironment {
+    name: String,
+    #[serde(default)]
+    variables: BTreeMap<String, String>,
+}
+
+fn parse_workspace_config(content: &str) -> Result<WorkspaceConfig, String> {
+    let raw: RawWorkspaceConfig =
+        serde_json::from_str(content).map_err(|err| format!("Invalid .api-ok.json: {err}"))?;
+
+    let environments = raw
+        .environments
+        .into_iter()
+        .map(|env| WorkspaceEnvironment {
+            name: env.name,
+            variables: env
+                .variables
+                .into_iter()
+                .map(|(key, value)| EnvVariable { key, value })
+                .collect(),
+        })
+        .collect();
+
+    Ok(WorkspaceConfig {
+        name: raw.name,
+        active: raw.active,
+        environments,
+    })
+}
+
+fn read_workspace_config_file(workspace_dir: &Path) -> Result<Option<WorkspaceConfig>, String> {
+    let path = workspace_dir.join(WORKSPACE_CONFIG_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(content) => parse_workspace_config(&content).map(Some),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn update_active_environment(workspace_dir: &Path, active: &str) -> Result<(), String> {
+    let path = workspace_dir.join(WORKSPACE_CONFIG_FILE);
+    let content = std::fs::read_to_string(&path).map_err(|err| err.to_string())?;
+    let mut value: serde_json::Value =
+        serde_json::from_str(&content).map_err(|err| format!("Invalid .api-ok.json: {err}"))?;
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| "Invalid .api-ok.json: root must be an object".to_string())?;
+    obj.insert(
+        "active".to_string(),
+        serde_json::Value::String(active.to_string()),
+    );
+    let updated = serde_json::to_string_pretty(&value).map_err(|err| err.to_string())?;
+    std::fs::write(&path, format!("{updated}\n")).map_err(|err| err.to_string())
+}
 
 fn is_allowed_file(path: &Path) -> bool {
     path.extension()
@@ -314,5 +428,32 @@ Authorization: Bearer token123
         assert_eq!(req.url, "https://api.example.com/ping");
         assert!(req.headers.is_empty());
         assert!(req.body.is_empty());
+    }
+
+    #[test]
+    fn parses_workspace_config_json() {
+        let raw = r#"{
+  "name": "Demo Workspace",
+  "active": "staging",
+  "environments": [
+    {
+      "name": "staging",
+      "variables": {
+        "host": "https://api.example.com/",
+        "token": "demo-token"
+      }
+    }
+  ]
+}"#;
+        let cfg = parse_workspace_config(raw).expect("valid config");
+        assert_eq!(cfg.name.as_deref(), Some("Demo Workspace"));
+        assert_eq!(cfg.active.as_deref(), Some("staging"));
+        assert_eq!(cfg.environments.len(), 1);
+        assert_eq!(cfg.environments[0].name, "staging");
+        assert_eq!(cfg.environments[0].variables.len(), 2);
+        assert!(cfg.environments[0]
+            .variables
+            .iter()
+            .any(|v| v.key == "host" && v.value == "https://api.example.com/"));
     }
 }
