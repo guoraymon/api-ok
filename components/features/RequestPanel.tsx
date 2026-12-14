@@ -53,10 +53,11 @@ export function RequestBar(props: RequestBarProps) {
 
       <Button
         variant="outline"
+        class="w-20"
         disabled={!props.canSave || !props.dirty || props.saving}
         onPress={props.onSave}
       >
-        <Text>{props.saving ? "Saving..." : props.dirty ? "Save *" : "Save"}</Text>
+        <Text>{props.saving ? "Saving..." : "Save"}</Text>
       </Button>
 
       <Button variant="primary" disabled={props.sending} onPress={props.onSend}>
