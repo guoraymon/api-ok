@@ -1,4 +1,4 @@
-import { mount, signal, Storage, Text, View } from "nsh";
+import { computed, mount, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import {
   Server,
@@ -104,6 +104,20 @@ function getDialogPlaceholder(d: WorkspaceDialog | null): string {
   return "Name";
 }
 
+function serializeRequestSnapshot(
+  method: string,
+  url: string,
+  headers: HttpHeader[],
+  body: string
+): string {
+  return JSON.stringify({
+    method,
+    url,
+    headers: headers.map((h) => [h.key, h.value]),
+    body,
+  });
+}
+
 function App() {
   const workspacePath = signal<string | null>(null);
   const workspaceConfig = signal<WorkspaceConfig | null>(null);
@@ -118,7 +132,13 @@ function App() {
   const headers = signal<HttpHeader[]>([]);
   const body = signal("");
   const activeRequestPath = signal<string | null>(null);
-  const dirty = signal(false);
+  const savedSnapshot = signal<string | null>(null);
+  const dirty = computed(() => {
+    if (!activeRequestPath()) return false;
+    const saved = savedSnapshot();
+    if (saved === null) return false;
+    return serializeRequestSnapshot(method(), url(), headers(), body()) !== saved;
+  });
   const saving = signal(false);
   const sending = signal(false);
   const response = signal<HttpResponse | null>(null);
@@ -138,7 +158,7 @@ function App() {
     expanded.set([]);
     selected.set(null);
     activeRequestPath.set(null);
-    dirty.set(false);
+    savedSnapshot.set(null);
     dialog.set(null);
     dialogInput.set("");
     dialogError.set(null);
@@ -426,7 +446,7 @@ function App() {
           url.set("");
           headers.set([]);
           body.set("");
-          dirty.set(false);
+          savedSnapshot.set(null);
           response.set(null);
         }
         await refreshDir(parentDir);
@@ -450,7 +470,7 @@ function App() {
       url.set(req.url);
       headers.set(req.headers);
       body.set(req.body);
-      dirty.set(false);
+      savedSnapshot.set(serializeRequestSnapshot(req.method, req.url, req.headers, req.body));
       response.set(null);
       requestError.set(null);
     } catch (err) {
@@ -464,25 +484,25 @@ function App() {
     }
   });
 
-  const markDirty = () => {
-    if (activeRequestPath()) {
-      dirty.set(true);
-    }
-  };
-
   const onSave = async () => {
     const path = activeRequestPath();
     if (!path || saving()) return;
     saving.set(true);
     requestError.set(null);
     try {
+      const currentMethod = method();
+      const currentUrl = url();
+      const currentHeaders = headers();
+      const currentBody = body();
       await Server.saveRequest(path, {
-        method: method(),
-        url: url(),
-        headers: headers(),
-        body: body(),
+        method: currentMethod,
+        url: currentUrl,
+        headers: currentHeaders,
+        body: currentBody,
       });
-      dirty.set(false);
+      savedSnapshot.set(
+        serializeRequestSnapshot(currentMethod, currentUrl, currentHeaders, currentBody)
+      );
     } catch (err) {
       requestError.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -618,11 +638,9 @@ function App() {
           saving={saving()}
           onMethodChange={(v) => {
             method.set(v);
-            markDirty();
           }}
           onUrlChange={(v) => {
             url.set(v);
-            markDirty();
           }}
           onSave={() => { void onSave(); }}
           onSend={() => { void onSend(); }}
@@ -636,11 +654,9 @@ function App() {
               envVars={activeEnvVars()}
               onHeadersChange={(v) => {
                 headers.set(v);
-                markDirty();
               }}
               onBodyChange={(v) => {
                 body.set(v);
-                markDirty();
               }}
             />
           </ResizablePanel>
