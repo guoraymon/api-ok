@@ -53,7 +53,6 @@ export function RequestBar(props: RequestBarProps) {
 
       <Button
         variant="outline"
-        class="w-20"
         disabled={!props.canSave || !props.dirty || props.saving}
         onPress={props.onSave}
       >
