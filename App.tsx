@@ -235,6 +235,7 @@ function App() {
         <RequestBar
           method={method()}
           url={url()}
+          envVars={activeEnvVars()}
           sending={sending()}
           onMethodChange={(v) => method.set(v)}
           onUrlChange={(v) => url.set(v)}
@@ -246,6 +247,7 @@ function App() {
             <RequestPanel
               headers={headers()}
               body={body()}
+              envVars={activeEnvVars()}
               onHeadersChange={(v) => headers.set(v)}
               onBodyChange={(v) => body.set(v)}
             />

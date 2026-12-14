@@ -1,10 +1,10 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Editor } from "nsh/base";
 import type { HttpHeader } from "api-ok-native";
 import { Button } from "../ui/Button";
-import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import { Tab, Tabs } from "../ui/Tabs";
+import { VarEditor } from "../ui/VarEditor";
+import { VarInput } from "../ui/VarInput";
 
 const HTTP_METHOD_ITEMS = [
   { value: "GET", title: "GET" },
@@ -17,6 +17,7 @@ const HTTP_METHOD_ITEMS = [
 export interface RequestBarProps {
   method: string;
   url: string;
+  envVars?: Record<string, string>;
   sending: boolean;
   onMethodChange: (method: string) => void;
   onUrlChange: (url: string) => void;
@@ -36,11 +37,13 @@ export function RequestBar(props: RequestBarProps) {
         triggerClass="w-24"
       />
 
-      <Input
+      <VarInput
         class="flex-1"
-        placeholder="https://api.example.com/..."
         value={props.url}
-        onChange={({ value }) => props.onUrlChange(value)}
+        vars={props.envVars}
+        placeholder="https://api.example.com/..."
+        onChange={(value) => props.onUrlChange(value)}
+        accessibilityLabel="Request URL"
       />
 
       <Button variant="primary" disabled={props.sending} onPress={props.onSend}>
@@ -53,6 +56,7 @@ export function RequestBar(props: RequestBarProps) {
 export interface RequestPanelProps {
   headers: HttpHeader[];
   body: string;
+  envVars?: Record<string, string>;
   onHeadersChange: (headers: HttpHeader[]) => void;
   onBodyChange: (body: string) => void;
 }
@@ -99,28 +103,31 @@ export function RequestPanel(props: RequestPanelProps) {
       </Tabs>
 
       {activeTab() === "body" ? (
-        <Editor
-          value={props.body}
-          onChange={({ value }) => props.onBodyChange(value)}
+        <VarEditor
           language="json"
-          style={{ flex: 1 }}
+          value={props.body}
+          vars={props.envVars}
+          onChange={(value) => props.onBodyChange(value)}
+          accessibilityLabel="Request Body"
         />
       ) : (
         <Scroll class="flex-1 p-2">
           <View class="gap-1.5">
             {props.headers.map((header, index) => (
               <View class="flex-row items-center gap-1.5">
-                <Input
+                <VarInput
                   class="flex-1"
                   placeholder="Header name"
                   value={header.key}
-                  onChange={({ value }) => updateHeader(index, { key: value })}
+                  vars={props.envVars}
+                  onChange={(value) => updateHeader(index, { key: value })}
                 />
-                <Input
+                <VarInput
                   class="flex-1"
                   placeholder="Value"
                   value={header.value}
-                  onChange={({ value }) => updateHeader(index, { value })}
+                  vars={props.envVars}
+                  onChange={(value) => updateHeader(index, { value })}
                 />
                 <Button variant="ghost" class="px-2" onPress={() => removeHeader(index)}>
                   <Text class="text-xs text-muted-foreground">×</Text>
