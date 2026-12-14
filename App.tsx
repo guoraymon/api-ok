@@ -8,11 +8,13 @@ import {
   type WorkspaceNode,
 } from "api-ok-native";
 import { Button } from "./components/ui/Button";
+import { Dialog } from "./components/ui/Dialog";
+import { Input } from "./components/ui/Input";
 import { Select } from "./components/ui/Select";
 import { RequestBar, RequestPanel } from "./components/features/RequestPanel";
 import { ResponsePanel } from "./components/features/ResponsePanel";
 import { WorkspaceTree } from "./components/features/WorkspaceTree";
-import { ResizablePanel, ResizablePanelGroup, type TreeItem } from "nsh/base";
+import { ResizablePanel, ResizablePanelGroup, type TreeEntry, type TreeItem } from "nsh/base";
 
 function toTreeItems(nodes: WorkspaceNode[]): TreeItem[] {
   return nodes.map((node) => ({
@@ -46,10 +48,52 @@ function findNode(items: TreeItem[], targetId: string): TreeItem | null {
   return null;
 }
 
+function getParentDir(filePath: string, fallback: string): string {
+  const sepIndex = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
+  if (sepIndex <= 0) return fallback;
+  return filePath.slice(0, sepIndex);
+}
+
+function isSameOrDescendant(path: string, target: string): boolean {
+  return path === target || path.startsWith(`${target}\\`) || path.startsWith(`${target}/`);
+}
+
+function replacePathPrefix(path: string, oldPrefix: string, newPrefix: string): string {
+  if (path === oldPrefix) return newPrefix;
+  if (path.startsWith(`${oldPrefix}\\`) || path.startsWith(`${oldPrefix}/`)) {
+    return `${newPrefix}${path.slice(oldPrefix.length)}`;
+  }
+  return path;
+}
+
+type WorkspaceDialog =
+  | { kind: "create"; mode: "request" | "folder"; parentDir: string }
+  | { kind: "rename"; id: string; label: string; isFolder: boolean }
+  | { kind: "delete"; id: string; label: string; isFolder: boolean };
+
 function interpolateVars(text: string, vars: Record<string, string>): string {
   return text.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (match, key: string) =>
     Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
   );
+}
+
+function getDialogTitle(d: WorkspaceDialog | null): string {
+  if (!d) return "";
+  if (d.kind === "create") return d.mode === "folder" ? "New Folder" : "New Request";
+  if (d.kind === "rename") return `Rename ${d.isFolder ? "Folder" : "Request"}`;
+  return `Delete ${d.isFolder ? "Folder" : "Request"}`;
+}
+
+function getDialogDeleteMessage(d: WorkspaceDialog | null): string {
+  if (!d || d.kind !== "delete") return "";
+  return `Are you sure you want to delete "${d.label}"?${
+    d.isFolder ? " All files inside will be removed." : ""
+  }`;
+}
+
+function getDialogPlaceholder(d: WorkspaceDialog | null): string {
+  if (d?.kind === "create" && d.mode === "folder") return "Folder name";
+  return "Name";
 }
 
 function App() {
@@ -72,6 +116,11 @@ function App() {
   const response = signal<HttpResponse | null>(null);
   const requestError = signal<string | null>(null);
 
+  const dialog = signal<WorkspaceDialog | null>(null);
+  const dialogInput = signal("");
+  const dialogError = signal<string | null>(null);
+  const dialogSubmitting = signal(false);
+
   const loadWorkspace = async (path: string) => {
     workspacePath.set(path);
     workspaceConfig.set(null);
@@ -80,6 +129,9 @@ function App() {
     selected.set(null);
     activeRequestPath.set(null);
     dirty.set(false);
+    dialog.set(null);
+    dialogInput.set("");
+    dialogError.set(null);
     loadedDirs.clear();
     try {
       const [nodes, config] = await Promise.all([
@@ -137,6 +189,147 @@ function App() {
       treeItems.update((items) => setNodeChildren(items, id, toTreeItems(nodes)));
     } catch {
       loadedDirs.delete(id);
+    }
+  };
+
+  const refreshDir = async (dirPath: string) => {
+    const root = workspacePath();
+    if (!root) return;
+    const nodes = await Server.listDir(dirPath);
+    loadedDirs.add(dirPath);
+    if (dirPath === root) {
+      treeItems.set(toTreeItems(nodes));
+    } else {
+      treeItems.update((items) => setNodeChildren(items, dirPath, toTreeItems(nodes)));
+      if (!expanded().includes(dirPath)) {
+        expanded.update((ids) => [...ids, dirPath]);
+      }
+    }
+  };
+
+  const resolveCreateParent = (): string | null => {
+    const root = workspacePath();
+    if (!root) return null;
+    const sel = selected();
+    if (!sel) return root;
+    const node = findNode(treeItems(), sel);
+    if (!node) return root;
+    if (node.expandable || node.children) return node.id;
+    return getParentDir(node.id, root);
+  };
+
+  const openCreateDialog = (mode: "request" | "folder", parentDir?: string) => {
+    const parent = parentDir ?? resolveCreateParent();
+    if (!parent) return;
+    dialog.set({ kind: "create", mode, parentDir: parent });
+    dialogInput.set("");
+    dialogError.set(null);
+  };
+
+  const openRenameDialog = (entry: TreeEntry) => {
+    dialog.set({
+      kind: "rename",
+      id: entry.id,
+      label: entry.label,
+      isFolder: entry.folder,
+    });
+    dialogInput.set(entry.label);
+    dialogError.set(null);
+  };
+
+  const openDeleteDialog = (entry: TreeEntry) => {
+    dialog.set({
+      kind: "delete",
+      id: entry.id,
+      label: entry.label,
+      isFolder: entry.folder,
+    });
+    dialogInput.set("");
+    dialogError.set(null);
+  };
+
+  const closeDialog = () => {
+    if (dialogSubmitting()) return;
+    dialog.set(null);
+    dialogInput.set("");
+    dialogError.set(null);
+  };
+
+  const onConfirmDialog = async () => {
+    const current = dialog();
+    const root = workspacePath();
+    if (!current || !root || dialogSubmitting()) return;
+
+    dialogSubmitting.set(true);
+    dialogError.set(null);
+    try {
+      if (current.kind === "create") {
+        const created =
+          current.mode === "folder"
+            ? await Server.createDir(current.parentDir, dialogInput())
+            : await Server.createRequest(current.parentDir, dialogInput());
+        await refreshDir(current.parentDir);
+        dialog.set(null);
+        if (current.mode === "request") {
+          await onSelectNode(created.id);
+        } else {
+          selected.set(created.id);
+        }
+      } else if (current.kind === "rename") {
+        const renamed = await Server.renameEntry(current.id, dialogInput());
+        const parentDir = getParentDir(current.id, root);
+        if (current.isFolder) {
+          expanded.update((ids) =>
+            ids.map((id) => replacePathPrefix(id, current.id, renamed.id))
+          );
+          for (const dir of Array.from(loadedDirs)) {
+            if (isSameOrDescendant(dir, current.id)) {
+              loadedDirs.delete(dir);
+            }
+          }
+        }
+        const curSelected = selected();
+        if (curSelected && isSameOrDescendant(curSelected, current.id)) {
+          selected.set(replacePathPrefix(curSelected, current.id, renamed.id));
+        }
+        const curActive = activeRequestPath();
+        if (curActive && isSameOrDescendant(curActive, current.id)) {
+          activeRequestPath.set(replacePathPrefix(curActive, current.id, renamed.id));
+        }
+        await refreshDir(parentDir);
+        dialog.set(null);
+      } else if (current.kind === "delete") {
+        await Server.deleteEntry(current.id);
+        const parentDir = getParentDir(current.id, root);
+        expanded.update((ids) =>
+          ids.filter((id) => !isSameOrDescendant(id, current.id))
+        );
+        for (const dir of Array.from(loadedDirs)) {
+          if (isSameOrDescendant(dir, current.id)) {
+            loadedDirs.delete(dir);
+          }
+        }
+        const curSelected = selected();
+        if (curSelected && isSameOrDescendant(curSelected, current.id)) {
+          selected.set(null);
+        }
+        const curActive = activeRequestPath();
+        if (curActive && isSameOrDescendant(curActive, current.id)) {
+          activeRequestPath.set(null);
+          method.set("GET");
+          url.set("");
+          headers.set([]);
+          body.set("");
+          dirty.set(false);
+          response.set(null);
+        }
+        await refreshDir(parentDir);
+        dialog.set(null);
+      }
+    } catch (err) {
+      dialogError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      dialogSubmitting.set(false);
     }
   };
 
@@ -254,6 +447,25 @@ function App() {
           </View>
         ) : null}
 
+        {workspacePath() ? (
+          <View class="flex-row items-center gap-1 px-2 py-1.5 border-b border-divider">
+            <Button
+              variant="outline"
+              class="flex-1 h-7 px-2"
+              onPress={() => openCreateDialog("request")}
+            >
+              <Text class="text-xs">+ Request</Text>
+            </Button>
+            <Button
+              variant="outline"
+              class="flex-1 h-7 px-2"
+              onPress={() => openCreateDialog("folder")}
+            >
+              <Text class="text-xs">+ Folder</Text>
+            </Button>
+          </View>
+        ) : null}
+
         <WorkspaceTree
           items={treeItems()}
           expanded={expanded()}
@@ -261,6 +473,10 @@ function App() {
           onExpandedChange={(ids) => expanded.set(ids)}
           onExpand={(id) => { void onExpandDir(id); }}
           onSelectedChange={(id) => { void onSelectNode(id); }}
+          onNewRequest={(dir) => openCreateDialog("request", dir)}
+          onNewFolder={(dir) => openCreateDialog("folder", dir)}
+          onRename={openRenameDialog}
+          onDelete={openDeleteDialog}
         />
       </View>
 
@@ -310,6 +526,62 @@ function App() {
           </ResizablePanel>
         </ResizablePanelGroup>
       </View>
+
+      <Dialog
+        open={dialog() !== null}
+        role={dialog()?.kind === "delete" ? "alertdialog" : "dialog"}
+        accessibilityLabel={getDialogTitle(dialog())}
+        onOpenChange={({ open }) => {
+          if (!open) closeDialog();
+        }}
+      >
+        {dialog() ? (
+          <View class="gap-3">
+            <Text class="text-base font-medium text-foreground">
+              {getDialogTitle(dialog())}
+            </Text>
+
+            {dialog()?.kind === "delete" ? (
+              <Text class="text-sm text-muted-foreground">
+                {getDialogDeleteMessage(dialog())}
+              </Text>
+            ) : (
+              <Input
+                value={dialogInput()}
+                placeholder={getDialogPlaceholder(dialog())}
+                onChange={({ value }) => dialogInput.set(value)}
+                onSubmit={() => { void onConfirmDialog(); }}
+                accessibilityLabel="Entry name"
+              />
+            )}
+
+            {dialogError() ? (
+              <Text class="text-xs text-destructive">{dialogError()}</Text>
+            ) : null}
+
+            <View class="flex-row items-center justify-end gap-2 pt-1">
+              <Button variant="ghost" disabled={dialogSubmitting()} onPress={closeDialog}>
+                <Text>Cancel</Text>
+              </Button>
+              <Button
+                variant={dialog()?.kind === "delete" ? "destructive" : "primary"}
+                disabled={dialogSubmitting()}
+                onPress={() => { void onConfirmDialog(); }}
+              >
+                <Text>
+                  {dialogSubmitting()
+                    ? "Working..."
+                    : dialog()?.kind === "create"
+                      ? "Create"
+                      : dialog()?.kind === "rename"
+                        ? "Rename"
+                        : "Delete"}
+                </Text>
+              </Button>
+            </View>
+          </View>
+        ) : null}
+      </Dialog>
     </View>
   );
 }
