@@ -1,75 +1,98 @@
 # api-ok
 
-A TSX app extended with Rust. `App.tsx` is the app (split it into modules under `src/` as it grows), and its Rust lives
-in `ext/`: `ext/api-ok-native` is an [nshm](https://nsh.dev/docs/nshm) of the app's own, listed in `nsh.json` `"dependencies"` by
-path, whose `#[native_module("api-ok-native")]` exports a component (`Badge`), a module (`Format`) and a class
-(`Counter`) that `App.tsx` imports from `api-ok-native`.
+一个基于 [NSH (Native Shell)](https://nsh.dev)（TSX + Rust）构建的本地优先桌面端 HTTP API 客户端，直接以本地 `.http` / `.rest` 文件目录作为工作区，天然适配 Git 版本控制。
+
+## 核心功能
+
+- **本地工作区管理**
+  - 打开任意本地目录作为工作区，自动扫描 `.http` 和 `.rest` 文件（忽略 `.git` 目录）。
+  - 支持右键菜单对目录与请求文件进行新建、克隆、移动、重命名和删除。
+- **多环境与变量系统**
+  - 通过工作区根目录的 `.api-ok.json` 管理多套环境与环境变量。
+  - 在 URL、Headers、Body 中支持 `{{variable}}` 占位符高亮与发送时自动插值替换。
+- **请求编辑与安全保障**
+  - 支持常见 HTTP Method（`GET` / `POST` / `PUT` / `PATCH` / `DELETE`）、Headers 与 JSON Body 编辑。
+  - 内置 Rust 端 JSON 语法校验（兼容 `{{var}}` 占位符），在编辑器中实时标注错误位置与信息。
+  - 基于内容快照精确检测未保存变更，切换请求或工作区时弹出未保存变更提醒。
+- **响应面板**
+  - 展示 HTTP 状态码、请求耗时（ms）与响应体积（`B` / `KiB` / `MiB`）。
+  - 支持 **JSON**（自动格式化）、**HTML**（内置 WebView 渲染预览）与 **Text** 三种视图模式，并按 `Content-Type` 自动匹配默认视图。
+  - 完整的响应 Headers 查看。
+
+## 项目结构
 
 ```text
-App.tsx              the entry
-src/                 the app's TSX modules
-ext/                 the app's Rust: one nshm crate per directory
-└── api-ok-native/
-    ├── Cargo.toml
-    └── src/lib.rs
-nsh.json             "dependencies": { "api-ok-native": { "path": "ext/api-ok-native" } }
+api-ok/
+├── App.tsx                      # 应用入口与主界面编排
+├── nsh.json                     # NSH 项目配置与亮/暗色主题 Token
+├── components/
+│   ├── ui/                      # 基于 nsh/base 封装的通用基础组件（Button, Input, Select, Tabs, Dialog 等）
+│   └── features/                # 业务功能组件（WorkspaceTree, RequestPanel, ResponsePanel, EnvManagerDialog 等）
+└── ext/
+    └── api-ok-native/           # Rust 原生扩展（文件读写、.http 解析、JSON 校验、HTTP 请求）
+        ├── Cargo.toml
+        └── src/
+            ├── lib.rs           # 导出给 TSX 的 native_module 接口
+            ├── workspace.rs     # 目录树遍历与文件管理
+            ├── http_file.rs     # .http / .rest 文件解析与序列化
+            ├── config.rs        # .api-ok.json 环境配置读写
+            └── json_lint.rs     # 支持 {{var}} 的 JSON 语法校验
 ```
 
-Add another crate with `cargo new --lib ext/<name>` and `nsh add --path ext/<name>`.
+## 开发与运行
+
+确保已安装 [NSH CLI](https://nsh.dev) 和 Rust 工具链：
 
 ```sh
-nsh run                      # this machine's backend; --target ios, android, web, macos, linux, windows or gpui
-nsh check                    # type checks App.tsx against the declarations generated from it
-nsh test                     # App.test.tsx, headless (cargo test in ext/<crate> for the Rust); --target to run it on a platform
-nsh package --target web     # or ios, android, macos, linux, windows
+# 启动桌面端应用（TSX 支持热更新，Rust 变更会自动重新编译重启）
+nsh run
+
+# 检查 Rust 扩展并生成/校验 TypeScript 类型声明
+nsh check
+
+# 运行测试
+nsh test
+
+# 打包发布（可选目标：windows, macos, linux 等）
+nsh package --target windows
 ```
 
-`nsh` describes the crate's exports with a small program of the crate and builds the app's hosts with it linked in.
-TSX edits are hot updates; Rust edits rebuild and restart the app. The first build writes the crate's TypeScript declarations into
-`.nsh/types/api-ok-native.d.ts`, doc comments included.
+## 工作区文件格式
 
-A function or a member runs the way its Rust signature says: one that is not `async` runs inside the TSX call and
-returns its value (`Format.times(2)`, `counter.count`); an `async fn` returns a Promise and runs as a task with NSH's
-services; a module function taking `cx: &mut ModuleCx` reaches the platform in order with the UI and returns a Promise.
-Register more in `ext/api-ok-native/src/lib.rs` with `registry.register::<…>()` (components), `registry.module::<…>()` and
-`registry.class::<…>()`.
+### `.http` / `.rest` 请求文件示例
 
-The `nsh` commands build the app's hosts with the nshm linked in, from the NSH crates its `Cargo.toml` depends on: crates.io's at the version of the
-`nsh` you run (keep the `nsh-*` dependencies at that version when you upgrade `nsh`), or an NSH checkout's by path.
+```http
+POST {{host}}/api/users
+Content-Type: application/json
+Authorization: Bearer {{token}}
 
-## A title bar of your own
-
-The window keeps the system's title bar. To draw your own in its place (the window's background up to its top edge,
-your controls beside the window's), hide the system's and lay out a `TitleBar` row at the top: it moves the window
-and keeps its content clear of the window controls where it meets them, so a bar over each pane of a split view only
-steps aside on the pane at the window's edge.
-
-```tsx
-import { mount, Text, View } from "nsh";
-import { TitleBar } from "nsh/base";
-import { Window } from "nsh/desktop";
-
-mount(() => (
-  <Window id="main" titleBar={{ style: "hidden" }}>
-    <View class="flex-1">
-      <TitleBar class="h-11 border-b border-border">
-        <Text class="px-3 font-semibold">api-ok</Text>
-      </TitleBar>
-    </View>
-  </Window>
-));
+{
+  "name": "Alice",
+  "role": "admin"
+}
 ```
 
-Its own padding goes on a view inside it; see [TitleBar](https://nsh.dev/elements/title-bar).
+### `.api-ok.json` 环境配置示例
 
-NSH-generated files stay in `.nsh/`: runner sources in `.nsh/rust/` and default packages in `.nsh/out/`.
-Cargo keeps its normal `target/` directory and respects your existing `CARGO_TARGET_DIR`.
-
-We recommend building with [huacnlee/cargo](https://github.com/huacnlee/cargo), the Cargo NSH is developed with: a
-drop-in fork that builds each dependency once for all your projects and Git worktrees and keeps its build directory
-under a size limit on its own, with nothing to configure. It builds under `~/.cargo/targets/` and still puts the
-binaries in `target/`; it replaces `~/.cargo/bin/cargo`, and its README says how to put rustup's back.
-
-```sh
-curl -fsSL https://huacnlee.github.io/cargo/install.sh | sh     # Windows: irm https://huacnlee.github.io/cargo/install.ps1 | iex
+```json
+{
+  "name": "My API",
+  "active": "dev",
+  "environments": [
+    {
+      "name": "dev",
+      "variables": [
+        { "key": "host", "value": "http://localhost:3000" },
+        { "key": "token", "value": "dev-token" }
+      ]
+    },
+    {
+      "name": "prod",
+      "variables": [
+        { "key": "host", "value": "https://api.example.com" },
+        { "key": "token", "value": "prod-token" }
+      ]
+    }
+  ]
+}
 ```
