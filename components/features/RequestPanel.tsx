@@ -19,8 +19,12 @@ export interface RequestBarProps {
   url: string;
   envVars?: Record<string, string>;
   sending: boolean;
+  canSave: boolean;
+  dirty: boolean;
+  saving: boolean;
   onMethodChange: (method: string) => void;
   onUrlChange: (url: string) => void;
+  onSave: () => void;
   onSend: () => void;
 }
 
@@ -45,6 +49,14 @@ export function RequestBar(props: RequestBarProps) {
         onChange={(value) => props.onUrlChange(value)}
         accessibilityLabel="Request URL"
       />
+
+      <Button
+        variant="outline"
+        disabled={!props.canSave || !props.dirty || props.saving}
+        onPress={props.onSave}
+      >
+        <Text>{props.saving ? "Saving..." : props.dirty ? "Save *" : "Save"}</Text>
+      </Button>
 
       <Button variant="primary" disabled={props.sending} onPress={props.onSend}>
         <Text>{props.sending ? "Sending..." : "Send"}</Text>

@@ -65,6 +65,9 @@ function App() {
   const url = signal("");
   const headers = signal<HttpHeader[]>([]);
   const body = signal("");
+  const activeRequestPath = signal<string | null>(null);
+  const dirty = signal(false);
+  const saving = signal(false);
   const sending = signal(false);
   const response = signal<HttpResponse | null>(null);
   const requestError = signal<string | null>(null);
@@ -75,6 +78,8 @@ function App() {
     activeEnv.set(null);
     expanded.set([]);
     selected.set(null);
+    activeRequestPath.set(null);
+    dirty.set(false);
     loadedDirs.clear();
     try {
       const [nodes, config] = await Promise.all([
@@ -141,10 +146,12 @@ function App() {
     if (!node || node.expandable || node.children) return;
     try {
       const req = await Server.readRequest(id);
+      activeRequestPath.set(id);
       method.set(req.method);
       url.set(req.url);
       headers.set(req.headers);
       body.set(req.body);
+      dirty.set(false);
       response.set(null);
       requestError.set(null);
     } catch (err) {
@@ -157,6 +164,32 @@ function App() {
       void loadWorkspace(value);
     }
   });
+
+  const markDirty = () => {
+    if (activeRequestPath()) {
+      dirty.set(true);
+    }
+  };
+
+  const onSave = async () => {
+    const path = activeRequestPath();
+    if (!path || saving()) return;
+    saving.set(true);
+    requestError.set(null);
+    try {
+      await Server.saveRequest(path, {
+        method: method(),
+        url: url(),
+        headers: headers(),
+        body: body(),
+      });
+      dirty.set(false);
+    } catch (err) {
+      requestError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      saving.set(false);
+    }
+  };
 
   const onSend = async () => {
     sending.set(true);
@@ -237,8 +270,18 @@ function App() {
           url={url()}
           envVars={activeEnvVars()}
           sending={sending()}
-          onMethodChange={(v) => method.set(v)}
-          onUrlChange={(v) => url.set(v)}
+          canSave={activeRequestPath() !== null}
+          dirty={dirty()}
+          saving={saving()}
+          onMethodChange={(v) => {
+            method.set(v);
+            markDirty();
+          }}
+          onUrlChange={(v) => {
+            url.set(v);
+            markDirty();
+          }}
+          onSave={() => { void onSave(); }}
           onSend={() => { void onSend(); }}
         />
 
@@ -248,8 +291,14 @@ function App() {
               headers={headers()}
               body={body()}
               envVars={activeEnvVars()}
-              onHeadersChange={(v) => headers.set(v)}
-              onBodyChange={(v) => body.set(v)}
+              onHeadersChange={(v) => {
+                headers.set(v);
+                markDirty();
+              }}
+              onBodyChange={(v) => {
+                body.set(v);
+                markDirty();
+              }}
             />
           </ResizablePanel>
           <ResizablePanel minSize={320}>
