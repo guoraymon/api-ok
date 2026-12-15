@@ -3,6 +3,7 @@
   "id": "com.example.apiok",
   "version": "1.0.0",
   "build": 1,
+  "icon": "assets/app-icon.png",
   "dependencies": {
     "api-ok-native": {
       "path": "ext/api-ok-native"
