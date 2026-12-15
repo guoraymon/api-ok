@@ -9,7 +9,13 @@ import {
   type WorkspaceNode,
 } from "api-ok-native";
 import { Button } from "./components/ui/Button";
-import { ContextMenu, MenuItem } from "./components/ui/ContextMenu";
+import {
+  ContextMenu,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  Submenu,
+} from "./components/ui/ContextMenu";
 import { Dialog } from "./components/ui/Dialog";
 import { Input } from "./components/ui/Input";
 import { Select } from "./components/ui/Select";
@@ -70,7 +76,38 @@ function replacePathPrefix(path: string, oldPrefix: string, newPrefix: string): 
   return path;
 }
 
+function getPathBasename(filePath: string | null): string | null {
+  if (!filePath) return null;
+  const trimmed = filePath.replace(/[\\/]+$/, "");
+  if (!trimmed) return filePath;
+  const sepIndex = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+  return sepIndex >= 0 ? trimmed.slice(sepIndex + 1) : trimmed;
+}
+
 const MANAGE_ENV_VALUE = "__manage_environments__";
+const WORKSPACE_PATH_KEY = "workspace-path";
+const RECENT_WORKSPACES_KEY = "recent-workspaces";
+const MAX_RECENT_WORKSPACES = 10;
+
+function parseRecentWorkspaces(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === "string" && item.trim() && !seen.has(item)) {
+        seen.add(item);
+        result.push(item);
+        if (result.length >= MAX_RECENT_WORKSPACES) break;
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
 
 type WorkspaceDialog =
   | { kind: "create"; mode: "request" | "folder"; parentDir: string }
@@ -80,7 +117,8 @@ type WorkspaceDialog =
 
 type PendingUnsavedAction =
   | { kind: "select-node"; id: string }
-  | { kind: "open-workspace" };
+  | { kind: "open-workspace" }
+  | { kind: "switch-workspace"; path: string };
 
 function interpolateVars(text: string, vars: Record<string, string>): string {
   return text.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (match, key: string) =>
@@ -124,6 +162,8 @@ function serializeRequestSnapshot(
 
 function App() {
   const workspacePath = signal<string | null>(null);
+  const recentWorkspaces = signal<string[]>([]);
+  const workspaceError = signal<string | null>(null);
   const workspaceConfig = signal<WorkspaceConfig | null>(null);
   const activeEnv = signal<string | null>(null);
   const treeItems = signal<TreeItem[]>([]);
@@ -156,35 +196,72 @@ function App() {
   const envManagerOpen = signal(false);
   const moveTarget = signal<MoveEntryTarget | null>(null);
 
-  const loadWorkspace = async (path: string) => {
+  const persistRecentWorkspaces = async (list: string[]) => {
+    const next = list.slice(0, MAX_RECENT_WORKSPACES);
+    recentWorkspaces.set(next);
+    await Storage.setItem(RECENT_WORKSPACES_KEY, JSON.stringify(next));
+  };
+
+  const recordRecentWorkspace = async (path: string) => {
+    const next = [path, ...recentWorkspaces().filter((p) => p !== path)];
+    await persistRecentWorkspaces(next);
+  };
+
+  const removeRecentWorkspace = async (path: string) => {
+    const next = recentWorkspaces().filter((p) => p !== path);
+    await persistRecentWorkspaces(next);
+  };
+
+  const clearRecentWorkspaces = async () => {
+    await persistRecentWorkspaces([]);
+  };
+
+  const loadWorkspace = async (path: string, options?: { showError?: boolean }) => {
+    let nodes: WorkspaceNode[];
+    let config: WorkspaceConfig | null;
+    try {
+      [nodes, config] = await Promise.all([
+        Server.listDir(path),
+        Server.readWorkspaceConfig(path).catch(() => null),
+      ]);
+    } catch {
+      await removeRecentWorkspace(path);
+      if (options?.showError) {
+        workspaceError.set(`Workspace not found or inaccessible:\n${path}\n\nIt has been removed from recent workspaces.`);
+      }
+      return false;
+    }
+
     workspacePath.set(path);
-    workspaceConfig.set(null);
+    workspaceConfig.set(config);
     activeEnv.set(null);
     expanded.set([]);
     selected.set(null);
     activeRequestPath.set(null);
+    method.set("GET");
+    url.set("");
+    headers.set([]);
+    body.set("");
     savedSnapshot.set(null);
+    response.set(null);
+    requestError.set(null);
     dialog.set(null);
     dialogInput.set("");
     dialogError.set(null);
     envManagerOpen.set(false);
     moveTarget.set(null);
     loadedDirs.clear();
-    try {
-      const [nodes, config] = await Promise.all([
-        Server.listDir(path),
-        Server.readWorkspaceConfig(path).catch(() => null),
-      ]);
-      loadedDirs.add(path);
-      treeItems.set(toTreeItems(nodes));
-      workspaceConfig.set(config);
-      if (config && config.environments.length > 0) {
-        const matched = config.environments.find((e) => e.name === config.active);
-        activeEnv.set(matched ? matched.name : config.environments[0].name);
-      }
-    } catch {
-      treeItems.set([]);
+
+    loadedDirs.add(path);
+    treeItems.set(toTreeItems(nodes));
+    if (config && config.environments.length > 0) {
+      const matched = config.environments.find((e) => e.name === config.active);
+      activeEnv.set(matched ? matched.name : config.environments[0].name);
     }
+
+    await Storage.setItem(WORKSPACE_PATH_KEY, path);
+    await recordRecentWorkspace(path);
+    return true;
   };
 
   const onSelectEnv = async (envName: string) => {
@@ -234,8 +311,7 @@ function App() {
   const openWorkspaceDirect = async () => {
     const path = await Server.pickWorkspace();
     if (!path) return;
-    await Storage.setItem("workspace-path", path);
-    await loadWorkspace(path);
+    await loadWorkspace(path, { showError: true });
   };
 
   const onOpenWorkspace = async () => {
@@ -244,6 +320,57 @@ function App() {
       return;
     }
     await openWorkspaceDirect();
+  };
+
+  const onSwitchWorkspace = async (path: string) => {
+    if (path === workspacePath()) return;
+    if (dirty()) {
+      pendingUnsavedAction.set({ kind: "switch-workspace", path });
+      return;
+    }
+    await loadWorkspace(path, { showError: true });
+  };
+
+  const onRefreshWorkspace = async () => {
+    const root = workspacePath();
+    if (!root) return;
+    try {
+      const [nodes, config] = await Promise.all([
+        Server.listDir(root),
+        Server.readWorkspaceConfig(root).catch(() => null),
+      ]);
+      loadedDirs.clear();
+      loadedDirs.add(root);
+      treeItems.set(toTreeItems(nodes));
+      workspaceConfig.set(config);
+
+      if (config && config.environments.length > 0) {
+        const curEnv = activeEnv();
+        const keepCur = curEnv && config.environments.some((e) => e.name === curEnv);
+        if (!keepCur) {
+          const matched = config.environments.find((e) => e.name === config.active);
+          activeEnv.set(matched ? matched.name : config.environments[0].name);
+        }
+      } else {
+        activeEnv.set(null);
+      }
+
+      const expandedDirs = [...expanded()].sort((a, b) => a.length - b.length);
+      const validExpanded: string[] = [];
+      for (const dir of expandedDirs) {
+        try {
+          const childNodes = await Server.listDir(dir);
+          loadedDirs.add(dir);
+          treeItems.update((items) => setNodeChildren(items, dir, toTreeItems(childNodes)));
+          validExpanded.push(dir);
+        } catch {
+          // Directory no longer exists; drop from expanded list.
+        }
+      }
+      expanded.set(validExpanded);
+    } catch {
+      workspaceError.set(`Failed to refresh workspace:\n${root}`);
+    }
   };
 
   const onExpandDir = async (id: string) => {
@@ -508,9 +635,13 @@ function App() {
     await selectNodeDirect(id);
   };
 
-  Storage.getItem("workspace-path").then((value) => {
-    if (value) {
-      void loadWorkspace(value);
+  Promise.all([
+    Storage.getItem(WORKSPACE_PATH_KEY),
+    Storage.getItem(RECENT_WORKSPACES_KEY),
+  ]).then(([savedPath, savedRecent]) => {
+    recentWorkspaces.set(parseRecentWorkspaces(savedRecent));
+    if (savedPath) {
+      void loadWorkspace(savedPath);
     }
   });
 
@@ -543,6 +674,8 @@ function App() {
   const runPendingUnsavedAction = async (action: PendingUnsavedAction) => {
     if (action.kind === "select-node") {
       await selectNodeDirect(action.id);
+    } else if (action.kind === "switch-workspace") {
+      await loadWorkspace(action.path, { showError: true });
     } else {
       await openWorkspaceDirect();
     }
@@ -593,13 +726,63 @@ function App() {
       }}
     >
       <View class="w-64 bg-panel border-r border-border">
-        <View class="flex-row items-center justify-between gap-2 px-3 py-2 border-b border-divider">
+        <View class="flex-row items-center gap-1.5 px-2 py-2 border-b border-divider">
+          <Menu
+            trigger={
+              <Button
+                variant="ghost"
+                class="w-7 h-7 px-0 items-center justify-center"
+                accessibilityLabel="Workspace menu"
+              >
+                <Text class="text-sm text-foreground">☰</Text>
+              </Button>
+            }
+          >
+            <MenuItem onSelect={() => { void onOpenWorkspace(); }}>
+              <Text class="text-sm">Open Folder...</Text>
+            </MenuItem>
+            <MenuItem
+              disabled={!workspacePath()}
+              onSelect={() => { void onRefreshWorkspace(); }}
+            >
+              <Text class="text-sm">Refresh Workspace</Text>
+            </MenuItem>
+            <MenuSeparator />
+            <Submenu
+              trigger={
+                <View class="flex-row items-center justify-between gap-4 h-7 px-2.5 rounded-(--radius-item) hover:bg-hover active:bg-active">
+                  <Text class="text-sm text-foreground">Open Recent</Text>
+                  <Text class="text-xs text-muted-foreground">›</Text>
+                </View>
+              }
+            >
+              {recentWorkspaces().filter((p) => p !== workspacePath()).length === 0 ? (
+                <MenuItem disabled>
+                  <Text class="text-sm text-muted-foreground">No Recent Workspaces</Text>
+                </MenuItem>
+              ) : (
+                <>
+                  {recentWorkspaces()
+                    .filter((p) => p !== workspacePath())
+                    .map((path) => (
+                      <MenuItem
+                        class="max-w-96"
+                        onSelect={() => { void onSwitchWorkspace(path); }}
+                      >
+                        <Text class="text-sm truncate">{path}</Text>
+                      </MenuItem>
+                    ))}
+                  <MenuSeparator />
+                  <MenuItem onSelect={() => { void clearRecentWorkspaces(); }}>
+                    <Text class="text-sm">Clear Recently Opened</Text>
+                  </MenuItem>
+                </>
+              )}
+            </Submenu>
+          </Menu>
           <Text class="flex-1 text-sm font-medium text-foreground truncate">
-            {workspaceConfig()?.name || "Workspace"}
+            {workspaceConfig()?.name || getPathBasename(workspacePath()) || "Workspace"}
           </Text>
-          <Button variant="ghost" onPress={onOpenWorkspace}>
-            <Text>Open</Text>
-          </Button>
         </View>
 
         {workspacePath() ? (
@@ -792,6 +975,29 @@ function App() {
         onClose={() => moveTarget.set(null)}
         onConfirm={onConfirmMove}
       />
+
+      <Dialog
+        open={workspaceError() !== null}
+        role="alertdialog"
+        accessibilityLabel="Workspace Error"
+        onOpenChange={({ open }) => {
+          if (!open) workspaceError.set(null);
+        }}
+      >
+        <View class="gap-3">
+          <Text class="text-sm font-semibold text-foreground">
+            Unable to Open Workspace
+          </Text>
+          <Text class="text-xs text-muted-foreground">
+            {workspaceError()}
+          </Text>
+          <View class="flex-row items-center justify-end gap-2 pt-1">
+            <Button variant="primary" onPress={() => workspaceError.set(null)}>
+              <Text>OK</Text>
+            </Button>
+          </View>
+        </View>
+      </Dialog>
 
       <Dialog
         open={pendingUnsavedAction() !== null}
