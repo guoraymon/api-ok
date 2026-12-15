@@ -1,6 +1,7 @@
-import { effect, Scroll, signal, Text, View, WebView } from "nsh";
-import { Editor } from "nsh/base";
+import { effect, type InputRef, keymap, Scroll, signal, Text, View, WebView } from "nsh";
+import { Editor, type EditorRef, type EditorSearchResult } from "nsh/base";
 import type { HttpResponse } from "api-ok-native";
+import { EditorFindBar } from "../ui/EditorFindBar";
 import { Select } from "../ui/Select";
 import { Tab, Tabs } from "../ui/Tabs";
 
@@ -48,10 +49,41 @@ export function ResponsePanel(props: ResponsePanelProps) {
   const activeTab = signal<"body" | "headers">("body");
   const viewMode = signal<BodyViewMode>("json");
   const webViewError = signal<string | null>(null);
+  const findOpen = signal(false);
+  const findQuery = signal("");
+  const searchResult = signal<EditorSearchResult | null>(null);
+
+  let editorRef: EditorRef | null = null;
+  let findInputRef: InputRef | null = null;
+
+  const canFind = () =>
+    Boolean(
+      props.response &&
+        !props.sending &&
+        !props.error &&
+        activeTab() === "body" &&
+        viewMode() !== "html",
+    );
+
+  const openFind = () => {
+    if (!canFind()) return;
+    findOpen.set(true);
+    findInputRef?.focus();
+  };
+
+  const closeFind = () => {
+    findOpen.set(false);
+    searchResult.set(null);
+    editorRef?.focus();
+  };
+
+  keymap.bind("mod+f", openFind, { when: "always", overFocused: true });
 
   effect(() => {
     const res = props.response;
     webViewError.set(null);
+    findOpen.set(false);
+    searchResult.set(null);
     if (res) {
       viewMode.set(detectViewMode(res));
     }
@@ -61,6 +93,10 @@ export function ResponsePanel(props: ResponsePanelProps) {
     const value = event.value;
     if (value === "json" || value === "html" || value === "text") {
       webViewError.set(null);
+      if (value === "html") {
+        findOpen.set(false);
+        searchResult.set(null);
+      }
       viewMode.set(value);
     }
   };
@@ -131,14 +167,7 @@ export function ResponsePanel(props: ResponsePanelProps) {
             />
           </View>
 
-          {viewMode() === "json" ? (
-            <Editor
-              value={formatBody(props.response.body)}
-              language="json"
-              readOnly
-              style={{ flex: 1 }}
-            />
-          ) : viewMode() === "html" ? (
+          {viewMode() === "html" ? (
             webViewError() ? (
               <View class="flex-1 p-3">
                 <Text class="text-sm text-destructive">{webViewError()}</Text>
@@ -151,11 +180,44 @@ export function ResponsePanel(props: ResponsePanelProps) {
               />
             )
           ) : (
-            <Editor
-              value={props.response.body}
-              readOnly
-              style={{ flex: 1 }}
-            />
+            <View class="relative flex-1">
+              <EditorFindBar
+                open={findOpen()}
+                query={findQuery()}
+                result={searchResult()}
+                inputRef={(ref) => {
+                  findInputRef = ref;
+                }}
+                onQueryChange={(q) => findQuery.set(q)}
+                onFindNext={() => editorRef?.run("findNext")}
+                onFindPrevious={() => editorRef?.run("findPrevious")}
+                onClose={closeFind}
+              />
+              {viewMode() === "json" ? (
+                <Editor
+                  ref={(ref) => {
+                    editorRef = ref;
+                  }}
+                  value={formatBody(props.response.body)}
+                  language="json"
+                  readOnly
+                  search={findOpen() && findQuery() ? { query: findQuery() } : null}
+                  onSearchChange={(e) => searchResult.set(e.result)}
+                  style={{ flex: 1 }}
+                />
+              ) : (
+                <Editor
+                  ref={(ref) => {
+                    editorRef = ref;
+                  }}
+                  value={props.response.body}
+                  readOnly
+                  search={findOpen() && findQuery() ? { query: findQuery() } : null}
+                  onSearchChange={(e) => searchResult.set(e.result)}
+                  style={{ flex: 1 }}
+                />
+              )}
+            </View>
           )}
         </View>
       ) : (
