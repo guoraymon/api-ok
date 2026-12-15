@@ -8,7 +8,7 @@
   - 打开任意本地目录作为工作区，自动扫描 `.http` 和 `.rest` 文件（忽略 `.git` 目录）。
   - 支持右键菜单对目录与请求文件进行新建、克隆、移动、重命名和删除。
 - **多环境与变量系统**
-  - 通过工作区根目录的 `.api-ok.json` 管理多套环境与环境变量。
+  - 通过工作区根目录的 `.workspace.json` 管理多套环境与环境变量。
   - 在 URL、Headers、Body 中支持 `{{variable}}` 占位符高亮与发送时自动插值替换。
 - **请求编辑与安全保障**
   - 支持常见 HTTP Method（`GET` / `POST` / `PUT` / `PATCH` / `DELETE`）、Headers 与 JSON Body 编辑。
@@ -35,7 +35,7 @@ api-ok/
             ├── lib.rs           # 导出给 TSX 的 native_module 接口
             ├── workspace.rs     # 目录树遍历与文件管理
             ├── http_file.rs     # .http / .rest 文件解析与序列化
-            ├── config.rs        # .api-ok.json 环境配置读写
+            ├── config.rs        # .workspace.json 环境配置读写
             └── json_lint.rs     # 支持 {{var}} 的 JSON 语法校验
 ```
 
@@ -72,7 +72,7 @@ Authorization: Bearer {{token}}
 }
 ```
 
-### `.api-ok.json` 环境配置示例
+### `.workspace.json` 环境配置示例
 
 ```json
 {

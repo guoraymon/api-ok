@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::{EnvVariable, WorkspaceConfig, WorkspaceEnvironment};
 
-const WORKSPACE_CONFIG_FILE: &str = ".api-ok.json";
+const WORKSPACE_CONFIG_FILE: &str = ".workspace.json";
 
 #[derive(Deserialize)]
 struct RawWorkspaceConfig {
@@ -23,7 +23,7 @@ struct RawWorkspaceEnvironment {
 
 pub(crate) fn parse_workspace_config(content: &str) -> Result<WorkspaceConfig, String> {
     let raw: RawWorkspaceConfig =
-        serde_json::from_str(content).map_err(|err| format!("Invalid .api-ok.json: {err}"))?;
+        serde_json::from_str(content).map_err(|err| format!("Invalid .workspace.json: {err}"))?;
 
     let environments = raw
         .environments
@@ -60,10 +60,10 @@ pub(crate) fn update_active_environment(workspace_dir: &Path, active: &str) -> R
     let path = workspace_dir.join(WORKSPACE_CONFIG_FILE);
     let content = std::fs::read_to_string(&path).map_err(|err| err.to_string())?;
     let mut value: serde_json::Value =
-        serde_json::from_str(&content).map_err(|err| format!("Invalid .api-ok.json: {err}"))?;
+        serde_json::from_str(&content).map_err(|err| format!("Invalid .workspace.json: {err}"))?;
     let obj = value
         .as_object_mut()
-        .ok_or_else(|| "Invalid .api-ok.json: root must be an object".to_string())?;
+        .ok_or_else(|| "Invalid .workspace.json: root must be an object".to_string())?;
     obj.insert(
         "active".to_string(),
         serde_json::Value::String(active.to_string()),
@@ -80,7 +80,7 @@ pub(crate) fn save_workspace_environments(
     let path = workspace_dir.join(WORKSPACE_CONFIG_FILE);
     let mut value: serde_json::Value = match std::fs::read_to_string(&path) {
         Ok(content) => {
-            serde_json::from_str(&content).map_err(|err| format!("Invalid .api-ok.json: {err}"))?
+            serde_json::from_str(&content).map_err(|err| format!("Invalid .workspace.json: {err}"))?
         }
         Err(err) if err.kind() == ErrorKind::NotFound => {
             serde_json::Value::Object(serde_json::Map::new())
@@ -90,7 +90,7 @@ pub(crate) fn save_workspace_environments(
 
     let obj = value
         .as_object_mut()
-        .ok_or_else(|| "Invalid .api-ok.json: root must be an object".to_string())?;
+        .ok_or_else(|| "Invalid .workspace.json: root must be an object".to_string())?;
 
     let env_values: Vec<serde_json::Value> = environments
         .iter()

@@ -82,7 +82,7 @@ pub struct EnvVariable {
     pub value: String,
 }
 
-/// An environment entry defined in `.api-ok.json`.
+/// An environment entry defined in `.workspace.json`.
 #[derive(JsObject)]
 pub struct WorkspaceEnvironment {
     /// Environment name (e.g. `staging`).
@@ -91,7 +91,7 @@ pub struct WorkspaceEnvironment {
     pub variables: Vec<EnvVariable>,
 }
 
-/// Workspace configuration loaded from `.api-ok.json`.
+/// Workspace configuration loaded from `.workspace.json`.
 #[derive(JsObject)]
 pub struct WorkspaceConfig {
     /// Optional workspace display name.
@@ -201,7 +201,7 @@ impl Server {
             .map_err(|err| err.to_string())?
     }
 
-    /// Reads `.api-ok.json` from `workspace_path`, returning `null` if the file does not exist.
+    /// Reads `.workspace.json` from `workspace_path`, returning `null` if the file does not exist.
     pub async fn read_workspace_config(
         workspace_path: String,
     ) -> Result<Option<WorkspaceConfig>, String> {
@@ -210,7 +210,7 @@ impl Server {
             .map_err(|err| err.to_string())?
     }
 
-    /// Updates the `"active"` environment in `<workspace_path>/.api-ok.json`.
+    /// Updates the `"active"` environment in `<workspace_path>/.workspace.json`.
     pub async fn set_active_environment(
         workspace_path: String,
         active: String,
@@ -220,7 +220,7 @@ impl Server {
             .map_err(|err| err.to_string())?
     }
 
-    /// Saves workspace environments and active environment name to `<workspace_path>/.api-ok.json`.
+    /// Saves workspace environments and active environment name to `<workspace_path>/.workspace.json`.
     pub async fn save_workspace_environments(
         workspace_path: String,
         environments: Vec<WorkspaceEnvironment>,
