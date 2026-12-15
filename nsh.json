@@ -1,7 +1,7 @@
 {
   "name": "api-ok",
-  "id": "com.example.apiok",
-  "version": "1.0.0",
+  "id": "com.raymon.api-ok",
+  "version": "0.1.0",
   "build": 1,
   "icon": "assets/app-icon.png",
   "dependencies": {
